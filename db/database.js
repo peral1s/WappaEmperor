@@ -1,4 +1,5 @@
 const { MongoClient } = require('mongodb');
+const aiConfig = require('../config/ai');
 
 let mongo;
 let statsCollection;
@@ -8,6 +9,7 @@ let replyUndoActionsCollection;
 let levelStatsCollection;
 let voiceSessionsCollection;
 let musicStatusNamesCollection;
+let aiConversationsCollection;
 
 // MongoDB接続
 async function connectDB() {
@@ -32,7 +34,10 @@ async function connectDB() {
   levelStatsCollection = db.collection('levelStats');
   voiceSessionsCollection = db.collection('voiceSessions');
   musicStatusNamesCollection = db.collection('musicStatusNames');
+  aiConversationsCollection = db.collection('aiConversations');
   await replyUndoActionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  // AI会話履歴は最終更新から24時間で自動削除（TTLインデックス）
+  await aiConversationsCollection.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 });
 
   console.log('MongoDB接続完了');
 }
@@ -373,6 +378,60 @@ async function getCustomReplies(category) {
   return docs.map(doc => doc.text);
 }
 
+// ==========================================
+// AIチャット会話履歴（サーバー×チャンネル×ユーザーごと）
+// ==========================================
+
+// 会話履歴のドキュメントID
+function aiConversationId(guildId, channelId, userId) {
+  return `${guildId}:${channelId}:${userId}`;
+}
+
+// 会話履歴を取得（なければ空配列）
+async function getAiHistory(guildId, channelId, userId) {
+  if (!aiConversationsCollection) return [];
+
+  const doc = await aiConversationsCollection.findOne({
+    _id: aiConversationId(guildId, channelId, userId)
+  });
+
+  return Array.isArray(doc?.messages) ? doc.messages : [];
+}
+
+// 会話履歴を保存（保持ターン数を超えた分は古い順に切り捨てる）
+async function saveAiHistory(guildId, channelId, userId, messages) {
+  if (!aiConversationsCollection) {
+    throw new Error('MongoDBに接続されていません');
+  }
+
+  // 設定された保持ターン数（1ターン = ユーザー + 和紙の2メッセージ）だけ残す
+  const maxMessages = aiConfig.maxHistoryTurns * 2;
+  const trimmed = (Array.isArray(messages) ? messages : []).slice(-maxMessages);
+
+  await aiConversationsCollection.updateOne(
+    { _id: aiConversationId(guildId, channelId, userId) },
+    {
+      $set: {
+        guildId,
+        channelId,
+        userId,
+        messages: trimmed,
+        updatedAt: new Date()
+      }
+    },
+    { upsert: true }
+  );
+}
+
+// 会話履歴を消す（「忘れて」「リセット」用）
+async function clearAiHistory(guildId, channelId, userId) {
+  if (!aiConversationsCollection) return;
+
+  await aiConversationsCollection.deleteOne({
+    _id: aiConversationId(guildId, channelId, userId)
+  });
+}
+
 module.exports = {
   connectDB,
   getAllStats,
@@ -399,5 +458,8 @@ module.exports = {
   getLatestMusicStatusSong,
   removeMusicStatusSong,
   setMusicStatusTargetChannel,
-  getMusicStatusTargetChannel
+  getMusicStatusTargetChannel,
+  getAiHistory,
+  saveAiHistory,
+  clearAiHistory
 };

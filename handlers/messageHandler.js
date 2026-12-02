@@ -8,6 +8,7 @@ const {
 } = require('../db/database');
 const { joinVoiceChannel, getVoiceConnection } = require('@discordjs/voice');
 const { showLevel } = require('./levelHandler');
+const { handleAiChat } = require('./aiChatHandler');
 
 async function handleMessage(message, client) {
   if (message.author.bot) return;
@@ -46,9 +47,10 @@ async function handleMessage(message, client) {
   ];
 
   // 「@ユーザー ロール名」の形式を対象にする（ロールはメンション不要）
+  // ※和紙本人へのメンションはAIチャットの発火に使うため、このブロックの対象から外す
   const roleMentionMatch = message.content.match(/^<@!?(\d+)>\s+(.+?)\s*$/);
 
-  if (roleMentionMatch) {
+  if (roleMentionMatch && roleMentionMatch[1] !== client.user.id) {
     if (!allowedRoleManagers.includes(message.author.id)) {
       return message.reply('素質がないんだにょwwwwwwww');
     }
@@ -93,6 +95,12 @@ async function handleMessage(message, client) {
 
   // 🚫 出現除外チャンネルの場合は通常の返信処理を中断
   if (await isChannelDisabled(message.channel.id)) return;
+
+  // ==========================================
+  // AIチャット（メンション+本文 / 和紙へのリプライ / AI専用チャンネル）
+  // AIが応答した場合は、後段のランダム返信・キーワード反応と二重に送らないようここで終了
+  // ==========================================
+  if (await handleAiChat(message, client)) return;
 
   // ==========================================
   // ボイスチャンネル参加・退出機能

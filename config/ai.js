@@ -1,0 +1,48 @@
+// ==========================================
+// AIチャット設定（環境変数から読み込み）
+// ==========================================
+
+// 数値系の環境変数を安全に読む（不正な値なら既定値を使う）
+function readPositiveInt(name, defaultValue) {
+  const value = Number.parseInt(process.env[name], 10);
+  if (Number.isNaN(value) || value <= 0) return defaultValue;
+  return value;
+}
+
+// カンマ区切りのチャンネルID一覧を読む
+function readChannelIds() {
+  const raw = process.env.AI_CHANNEL_IDS || '';
+  const ids = raw
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return new Set(ids);
+}
+
+const aiConfig = {
+  // AIチャット全体のON/OFF（'true' のときだけ有効）
+  enabled: process.env.AI_ENABLED === 'true',
+
+  // Groq APIキー（Renderの環境変数にだけ入れる。コードやGitHubには書かない）
+  apiKey: process.env.GROQ_API_KEY || '',
+
+  // 使用モデル（まずは無料枠が広くて速い 8B から）
+  model: process.env.AI_MODEL || 'llama-3.1-8b-instant',
+
+  // メンションなしでもAIが応答する専用チャンネルのID一覧
+  channelIds: readChannelIds(),
+
+  // 同じ人が連続で話しかけられる間隔（ミリ秒）
+  cooldownMs: readPositiveInt('AI_COOLDOWN_MS', 5000),
+
+  // サーバー（ギルド）単位の1日あたり応答上限
+  dailyLimitPerGuild: readPositiveInt('AI_DAILY_LIMIT', 300),
+
+  // 会話履歴として覚えるターン数（1ターン = ユーザー発言 + 和紙の返答）
+  maxHistoryTurns: readPositiveInt('AI_MAX_HISTORY_TURNS', 10),
+
+  // 1回の入力として受け付ける最大文字数（超過分は切り捨て）
+  maxInputChars: readPositiveInt('AI_MAX_INPUT_CHARS', 2000)
+};
+
+module.exports = aiConfig;

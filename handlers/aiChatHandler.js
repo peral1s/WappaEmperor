@@ -1,0 +1,170 @@
+// ==========================================
+// AIチャット処理（Groq × 和紙ペルソナ）
+// ==========================================
+// 発火条件:
+//  1. 和紙のメッセージへのリプライ
+//  2. 和紙へのメンション + 本文あり（メンションのみは既存のランダム返信に任せる）
+//  3. AI専用チャンネル（AI_CHANNEL_IDS）での発言
+// エラーが起きても Bot 本体は絶対に落とさない（必ず握りつぶしてフォールバックする）。
+
+const aiConfig = require('../config/ai');
+const { generateReply } = require('../ai/provider');
+const { stripBotMention, splitMessage } = require('../ai/textUtils');
+const {
+  getAiHistory,
+  saveAiHistory,
+  clearAiHistory
+} = require('../db/database');
+
+// エラー時のフォールバック文（和紙口調）
+const FALLBACK_TEXT = '…今は頭が働かないのだ。少し待ってから話しかけるのだ';
+
+// ユーザー単位クールダウン（userId -> 最終応答時刻）
+const lastReplyAtByUser = new Map();
+// フォールバック文を最後に送った時刻（userId -> 時刻）。連投防止用
+const lastFallbackAtByUser = new Map();
+// ギルド単位の日次カウンタ { date: 'YYYY-MM-DD', counts: Map<guildId, number> }
+let dailyCounter = { date: null, counts: new Map() };
+
+// 今日の日次カウンタを取得（日付が変わっていたらリセット）
+function getTodayCounts() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dailyCounter.date !== today) {
+    dailyCounter = { date: today, counts: new Map() };
+  }
+  return dailyCounter.counts;
+}
+
+// クールダウン中かどうか
+function isOnCooldown(userId, now) {
+  const last = lastReplyAtByUser.get(userId);
+  return last !== undefined && now - last < aiConfig.cooldownMs;
+}
+
+// フォールバック文を送る（クールダウン中は送らず静かにする）
+async function sendFallbackOnce(message, now) {
+  const last = lastFallbackAtByUser.get(message.author.id);
+  if (last !== undefined && now - last < aiConfig.cooldownMs) return;
+  lastFallbackAtByUser.set(message.author.id, now);
+  await message.reply(FALLBACK_TEXT).catch(() => {});
+}
+
+// 長い返答を分割して順番に送る（先頭だけ元の発言へのリプライにする）
+async function sendReplyInChunks(message, text) {
+  const chunks = splitMessage(text, 2000);
+  for (let i = 0; i < chunks.length; i++) {
+    if (i === 0) {
+      await message.reply(chunks[i]);
+    } else {
+      await message.channel.send(chunks[i]);
+    }
+  }
+}
+
+// AIチャット本体。処理したら true、しなければ false を返す
+async function handleAiChat(message, client) {
+  // 無効化中・APIキー未設定なら何もしない
+  if (!aiConfig.enabled || !aiConfig.apiKey) return false;
+  if (message.author.bot) return false;
+  if (!message.guild) return false;
+  if (!client.user) return false;
+
+  const rawContent = message.content || '';
+  const trimmedStart = rawContent.trimStart();
+
+  // 既存コマンド（w!join や /level など）を横取りしない
+  if (trimmedStart.startsWith('w!') || trimmedStart.startsWith('/')) return false;
+
+  const botId = client.user.id;
+  const isMentioned = message.mentions?.users?.has(botId) === true;
+  const isAiChannel = aiConfig.channelIds.has(message.channel.id);
+
+  // リプライ先が和紙自身かどうかを確認
+  let isReplyToBot = false;
+  if (message.reference?.messageId) {
+    try {
+      const referenced = await message.channel.messages.fetch(message.reference.messageId);
+      isReplyToBot = referenced?.author?.id === botId;
+    } catch (error) {
+      console.error('AIチャット: リプライ先の取得に失敗:', error);
+      isReplyToBot = false;
+    }
+  }
+
+  if (!isMentioned && !isReplyToBot && !isAiChannel) return false;
+
+  // 本文を取り出す（メンションは取り除く）
+  const text = stripBotMention(rawContent, botId);
+  if (!text) {
+    // メンションのみの場合は既存のランダム返信処理に任せる
+    return false;
+  }
+
+  const guildId = message.guild.id;
+  const channelId = message.channel.id;
+  const userId = message.author.id;
+
+  // 会話リセット（履歴クリアはクールダウン・上限の対象外）
+  if (text === '忘れて' || text === 'リセット' || text.includes('リセットして')) {
+    try {
+      await clearAiHistory(guildId, channelId, userId);
+      await message.reply('ふむ、今までの話はきれいに忘れたのだ。また一から話すのだ。');
+    } catch (error) {
+      console.error('AIチャット: 履歴リセットエラー:', error);
+      await sendFallbackOnce(message, Date.now());
+    }
+    return true;
+  }
+
+  const now = Date.now();
+
+  // クールダウン中は静かに見送る（スパム防止）
+  if (isOnCooldown(userId, now)) return false;
+
+  // ギルド単位の1日上限を超えていたら見送る
+  const counts = getTodayCounts();
+  if ((counts.get(guildId) || 0) >= aiConfig.dailyLimitPerGuild) return false;
+
+  // ここから先はAI応答を試みるので、カウンタとクールダウンを先に記録する
+  counts.set(guildId, (counts.get(guildId) || 0) + 1);
+  lastReplyAtByUser.set(userId, now);
+
+  const userText = text.slice(0, aiConfig.maxInputChars);
+
+  try {
+    await message.channel.sendTyping();
+
+    const history = await getAiHistory(guildId, channelId, userId);
+    const replyText = await generateReply(history, userText);
+
+    if (!replyText) throw new Error('AIの返答が空でした');
+
+    // 履歴を更新（保持ターン数に丸めるのはDB側でも行う）
+    const newHistory = [
+      ...history,
+      { role: 'user', content: userText },
+      { role: 'assistant', content: replyText }
+    ].slice(-(aiConfig.maxHistoryTurns * 2));
+
+    try {
+      await saveAiHistory(guildId, channelId, userId, newHistory);
+    } catch (error) {
+      // 履歴保存に失敗しても返答自体は続ける
+      console.error('AIチャット: 履歴保存エラー:', error);
+    }
+
+    await sendReplyInChunks(message, replyText);
+    console.log(`🤖 AIチャット応答: ${message.author.username} / ${aiConfig.model}`);
+    return true;
+  } catch (error) {
+    if (error?.status === 429 || error?.name === 'RateLimitError') {
+      console.error('AIチャット: Groqのレート制限に達しました:', error.message);
+    } else {
+      console.error('AIチャットエラー:', error);
+    }
+    await sendFallbackOnce(message, Date.now());
+    return true;
+  }
+}
+
+module.exports = { handleAiChat, stripBotMention, splitMessage };
