@@ -80,12 +80,21 @@ async function generateReply(history, userText) {
     { role: 'user', content: userText }
   ];
 
-  const body = await postToGroq({
+  const requestBody = {
     model: aiConfig.model,
     messages,
     temperature: 0.8,
-    max_tokens: 500
-  });
+    // gpt-oss は推論トークンも max_tokens を消費するため、余裕を持たせる
+    max_tokens: 1024
+  };
+
+  // gpt-oss 系は推論モデル。雑談用途では推論を浅くして応答を速く・安定させる
+  // （他モデルにこのパラメータを渡すとエラーになるため、対象モデルだけに付ける）
+  if (aiConfig.model.startsWith('openai/gpt-oss')) {
+    requestBody.reasoning_effort = 'low';
+  }
+
+  const body = await postToGroq(requestBody);
 
   const data = JSON.parse(body);
   const reply = data?.choices?.[0]?.message?.content;

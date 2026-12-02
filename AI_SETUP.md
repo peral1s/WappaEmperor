@@ -18,7 +18,7 @@ Render のダッシュボード → WappaEmperor のサービス → Environment
 |---|---|
 | `AI_ENABLED` | `true` |
 | `GROQ_API_KEY` | 手順1で発行したキー |
-| `AI_MODEL` | `llama-3.1-8b-instant`（任意。省略しても同じ） |
+| `AI_MODEL` | `openai/gpt-oss-120b`（任意。省略しても同じ） |
 | `AI_CHANNEL_IDS` | メンションなしで応答させたい専用チャンネルのID（任意。カンマ区切り） |
 
 保存すると自動で再デプロイされる。

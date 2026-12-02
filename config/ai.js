@@ -26,8 +26,9 @@ const aiConfig = {
   // Groq APIキー（Renderの環境変数にだけ入れる。コードやGitHubには書かない）
   apiKey: process.env.GROQ_API_KEY || '',
 
-  // 使用モデル（まずは無料枠が広くて速い 8B から）
-  model: process.env.AI_MODEL || 'llama-3.1-8b-instant',
+  // 使用モデル（llama-3.1-8b-instant は2026-08-16にGroq側で廃止されたため、
+  // Groq公式の移行先である gpt-oss-120b を既定にする。AI_MODEL で差し替え可能）
+  model: process.env.AI_MODEL || 'openai/gpt-oss-120b',
 
   // メンションなしでもAIが応答する専用チャンネルのID一覧
   channelIds: readChannelIds(),
