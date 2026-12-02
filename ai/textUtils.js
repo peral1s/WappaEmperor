@@ -31,4 +31,31 @@ function splitMessage(text, limit = 2000) {
   return chunks;
 }
 
-module.exports = { stripBotMention, splitMessage };
+// URLだけの行を独立したブロックとして切り出す
+// （RPGリンクなどを「次の発言として単独で送る」ために使う）
+function splitStandaloneLinks(text) {
+  const lines = String(text || '').split('\n');
+  const blocks = [];
+  let buffer = [];
+
+  const flush = () => {
+    const joined = buffer.join('\n').trim();
+    if (joined) blocks.push(joined);
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^https?:\/\/\S+$/.test(trimmed)) {
+      flush();
+      blocks.push(trimmed);
+    } else {
+      buffer.push(line);
+    }
+  }
+  flush();
+
+  return blocks;
+}
+
+module.exports = { stripBotMention, splitMessage, splitStandaloneLinks };

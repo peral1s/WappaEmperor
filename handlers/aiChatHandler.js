@@ -9,7 +9,7 @@
 
 const aiConfig = require('../config/ai');
 const { generateReply } = require('../ai/provider');
-const { stripBotMention, splitMessage } = require('../ai/textUtils');
+const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/textUtils');
 const {
   getAiHistory,
   saveAiHistory,
@@ -49,14 +49,19 @@ async function sendFallbackOnce(message, now) {
   await message.reply(FALLBACK_TEXT).catch(() => {});
 }
 
-// 長い返答を分割して順番に送る（先頭だけ元の発言へのリプライにする）
+// 返答を順番に送る（先頭だけ元の発言へのリプライにする）
+// URLだけの行は独立した発言として送る（RPGリンクの二段構え用）
 async function sendReplyInChunks(message, text) {
-  const chunks = splitMessage(text, 2000);
-  for (let i = 0; i < chunks.length; i++) {
-    if (i === 0) {
-      await message.reply(chunks[i]);
-    } else {
-      await message.channel.send(chunks[i]);
+  const blocks = splitStandaloneLinks(text);
+  let isFirst = true;
+  for (const block of blocks) {
+    for (const chunk of splitMessage(block, 2000)) {
+      if (isFirst) {
+        await message.reply(chunk);
+        isFirst = false;
+      } else {
+        await message.channel.send(chunk);
+      }
     }
   }
 }
@@ -167,4 +172,4 @@ async function handleAiChat(message, client) {
   }
 }
 
-module.exports = { handleAiChat, stripBotMention, splitMessage };
+module.exports = { handleAiChat, stripBotMention, splitMessage, splitStandaloneLinks };

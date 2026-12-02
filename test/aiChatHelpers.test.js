@@ -7,7 +7,7 @@
 const assert = require('node:assert');
 // 補助関数は依存のない ai/textUtils.js から読む
 // （handlers/aiChatHandler.js 経由だと DB ドライバ等の依存が必要になるため）
-const { stripBotMention, splitMessage } = require('../ai/textUtils');
+const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/textUtils');
 
 const BOT_ID = '123456789012345678';
 
@@ -108,6 +108,26 @@ check('カスタム制限でも正しく分割できる', () => {
   const chunks = splitMessage('あ'.repeat(25), 10);
   assert.strictEqual(chunks.length, 3);
   assert.strictEqual(chunks.join(''), 'あ'.repeat(25));
+});
+
+// ---------- splitStandaloneLinks ----------
+check('URLだけの行を独立ブロックに切り出す', () => {
+  const text = 'あ〜せや、ところで貴方、RPGとかお好き？()\nhttps://plicy.net/GamePlay/180908';
+  assert.deepStrictEqual(splitStandaloneLinks(text), [
+    'あ〜せや、ところで貴方、RPGとかお好き？()',
+    'https://plicy.net/GamePlay/180908'
+  ]);
+});
+
+check('URLを含まない文章は1ブロックのまま', () => {
+  assert.deepStrictEqual(splitStandaloneLinks('普通の文章なのだ\n次の行ぞい'), [
+    '普通の文章なのだ\n次の行ぞい'
+  ]);
+});
+
+check('文中のURLは切り出さない', () => {
+  const text = 'この https://example.com は文中ぞい';
+  assert.deepStrictEqual(splitStandaloneLinks(text), [text]);
 });
 
 console.log(`\n全 ${passed} 件のテストに合格しました`);
