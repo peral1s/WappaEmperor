@@ -86,11 +86,19 @@ async function handleAiChat(message, client) {
   const isAiChannel = aiConfig.channelIds.has(message.channel.id);
 
   // リプライ先が和紙自身かどうかを確認
+  // 和紙以外への返信の場合は、その発言の内容も文脈として取り込む（返信先の文章を解析して返事するため）
   let isReplyToBot = false;
+  let referencedText = null;
+  let referencedAuthorName = null;
   if (message.reference?.messageId) {
     try {
       const referenced = await message.channel.messages.fetch(message.reference.messageId);
       isReplyToBot = referenced?.author?.id === botId;
+      if (referenced && !isReplyToBot && referenced.content?.trim()) {
+        referencedText = referenced.content.trim().slice(0, 1000);
+        referencedAuthorName =
+          referenced.member?.displayName || referenced.author?.username || '誰か';
+      }
     } catch (error) {
       console.error('AIチャット: リプライ先の取得に失敗:', error);
       isReplyToBot = false;
@@ -101,8 +109,8 @@ async function handleAiChat(message, client) {
 
   // 本文を取り出す（メンションは取り除く）
   const text = stripBotMention(rawContent, botId);
-  if (!text) {
-    // メンションのみの場合は既存のランダム返信処理に任せる
+  if (!text && !referencedText) {
+    // メンションのみ（返信先の発言もなし）の場合は既存のランダム返信処理に任せる
     return false;
   }
 
@@ -135,7 +143,11 @@ async function handleAiChat(message, client) {
   counts.set(guildId, (counts.get(guildId) || 0) + 1);
   lastReplyAtByUser.set(userId, now);
 
-  const userText = text.slice(0, aiConfig.maxInputChars);
+  // 返信先の発言がある場合は、それを文脈として付けた上でAIへ渡す
+  const combinedText = referencedText
+    ? `（これは「${referencedAuthorName}」の発言への返信です）\n【返信先の発言】${referencedText}\n【私の発言】${text || '（特に言葉は添えられていません。この発言について何か言ってください）'}`
+    : text;
+  const userText = combinedText.slice(0, aiConfig.maxInputChars);
 
   try {
     await message.channel.sendTyping();
