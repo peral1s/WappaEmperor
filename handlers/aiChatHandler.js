@@ -10,15 +10,65 @@
 const aiConfig = require('../config/ai');
 const { generateReply } = require('../ai/provider');
 const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/textUtils');
+const replyData = require('../data/replies');
 const {
   getAiHistory,
   saveAiHistory,
   clearAiHistory,
-  isChannelDisabled
+  isChannelDisabled,
+  getCustomReplies
 } = require('../db/database');
 
 // エラー時のフォールバック文（和紙口調）
 const FALLBACK_TEXT = '…今は頭が働かないのだ。少し待ってから話しかけるのだ';
+
+// /wappa の語彙（静的データ＋DBの追加分）を全てAIへ渡すための文脈
+// 毎回DBを引かないよう5分間キャッシュする
+let wappaPhrasesCache = { at: 0, list: null };
+const WAPPA_PHRASES_CACHE_MS = 5 * 60 * 1000;
+
+async function getWappaPhrases() {
+  const now = Date.now();
+  if (wappaPhrasesCache.list && now - wappaPhrasesCache.at < WAPPA_PHRASES_CACHE_MS) {
+    return wappaPhrasesCache.list;
+  }
+
+  let custom = [];
+  try {
+    custom = await getCustomReplies('adaReplies');
+  } catch (error) {
+    console.error('AIチャット: /wappa追加分の取得に失敗:', error);
+  }
+
+  const list = [...new Set(
+    [...(replyData.adaReplies || []), ...custom]
+      .map((phrase) => String(phrase).trim())
+      .filter(Boolean)
+  )];
+
+  wappaPhrasesCache = { at: now, list };
+  return list;
+}
+
+function buildWappaPhraseContext(phrases) {
+  if (!phrases || phrases.length === 0) return '';
+  return [
+    '',
+    '【和紙の記憶の言葉（/wappaの語彙）】',
+    '以下は和紙が覚えている言葉・言い回しの全リストなのだ。会話の流れに合う時だけ、自然に織り交ぜたり話題にしたりしてよいのだ。リストをそのまま読み上げたり、一度に全部出したりはしないのだ。',
+    ...phrases.map((phrase) => `- ${phrase}`)
+  ].join('\n');
+}
+
+// /wappa の語彙文脈を取得（失敗してもAI応答自体は止めない）
+async function getWappaPhraseContext() {
+  try {
+    return buildWappaPhraseContext(await getWappaPhrases());
+  } catch (error) {
+    console.error('AIチャット: /wappa語彙の構築に失敗:', error);
+    return '';
+  }
+}
 
 // ユーザー単位クールダウン（userId -> 最終応答時刻）
 const lastReplyAtByUser = new Map();
@@ -153,7 +203,7 @@ async function handleAiChat(message, client) {
     await message.channel.sendTyping();
 
     const history = await getAiHistory(guildId, channelId, userId);
-    const replyText = await generateReply(history, userText);
+    const replyText = await generateReply(history, userText, await getWappaPhraseContext());
 
     if (!replyText) throw new Error('AIの返答が空でした');
 
@@ -250,7 +300,7 @@ async function handleAiChatApp(interaction, client) {
     await target.channel.sendTyping().catch(() => {});
 
     const history = await getAiHistory(guildId, channelId, userId);
-    const replyText = await generateReply(history, userText);
+    const replyText = await generateReply(history, userText, await getWappaPhraseContext());
 
     if (!replyText) throw new Error('AIの返答が空でした');
 

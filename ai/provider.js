@@ -73,9 +73,14 @@ function postToGroq(requestBody) {
 
 // 会話履歴と新しい発言を渡して、和紙の返答テキストを生成する
 // history: [{ role: 'user' | 'assistant', content: string }, ...]（古い順）
-async function generateReply(history, userText) {
+// extraSystemContext: システムプロンプトへ追加で差し込む文脈（例：/wappaの語彙リスト）
+async function generateReply(history, userText, extraSystemContext = '') {
+  const systemContent = extraSystemContext
+    ? `${SYSTEM_PROMPT}\n${extraSystemContext}`
+    : SYSTEM_PROMPT;
+
   const messages = [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: systemContent },
     ...(Array.isArray(history) ? history : []),
     { role: 'user', content: userText }
   ];
