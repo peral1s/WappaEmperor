@@ -32,16 +32,23 @@ function captureRateLimitHeaders(headers) {
     const n = Number.parseInt(value, 10);
     return Number.isNaN(n) ? null : n;
   };
+  // Groqのヘッダーの意味（公式ドキュメント）:
+  //  requests系 = 1日あたり（RPD）、tokens系 = 1分あたり（TPM）。日次のトークン上限（TPD）は通常ヘッダーに無い
   const limitRequests = parse(headers['x-ratelimit-limit-requests']);
   const remainingRequests = parse(headers['x-ratelimit-remaining-requests']);
   const limitTokens = parse(headers['x-ratelimit-limit-tokens']);
   const remainingTokens = parse(headers['x-ratelimit-remaining-tokens']);
+  // 一部の応答に含まれる日次トークンのヘッダー（あれば拾う）
+  const limitTokensDay = parse(headers['x-ratelimit-limit-tokens-day']);
+  const remainingTokensDay = parse(headers['x-ratelimit-remaining-tokens-day']);
   if (limitRequests === null && limitTokens === null) return;
   lastRateLimit = {
     limitRequests,
     remainingRequests,
     limitTokens,
     remainingTokens,
+    limitTokensDay,
+    remainingTokensDay,
     resetRequests: headers['x-ratelimit-reset-requests'] || null,
     resetTokens: headers['x-ratelimit-reset-tokens'] || null,
     at: new Date()
@@ -58,12 +65,15 @@ function recordUsage(usage) {
 }
 
 // /left 用：直近のレート制限情報と今日の利用集計を返す
+// dailyTokenLimit は1日あたりのトークン上限（TPD）の目安。Groq無料枠の公表値で、
+// ヘッダーからは取得できないためモデルごとに既知の値だけを返す
 function getUsageSnapshot() {
   const today = new Date().toISOString().slice(0, 10);
   const usage = dailyUsage.date === today
     ? dailyUsage
     : { date: today, requests: 0, totalTokens: 0 };
-  return { lastRateLimit, dailyUsage: { ...usage } };
+  const dailyTokenLimit = aiConfig.model.startsWith('openai/gpt-oss') ? 200000 : null;
+  return { lastRateLimit, dailyUsage: { ...usage }, dailyTokenLimit };
 }
 
 // Groq API にリクエストを送り、応答テキスト（JSON文字列）を返す

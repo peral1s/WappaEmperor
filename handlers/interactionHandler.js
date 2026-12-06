@@ -173,20 +173,30 @@ async function handleInteraction(interaction, client) {
     const rl = snapshot.lastRateLimit;
 
     if (rl) {
+      // Groqのヘッダー: requests系は1日あたり（RPD）、tokens系は1分あたり（TPM）の枠
       const reqPct = percent(rl.remainingRequests, rl.limitRequests);
       const tokPct = percent(rl.remainingTokens, rl.limitTokens);
+      const tokDayPct = percent(rl.remainingTokensDay, rl.limitTokensDay);
       if (reqPct !== null) {
-        lines.push(`**リクエスト**\n残り **${rl.remainingRequests.toLocaleString()}** / ${rl.limitRequests.toLocaleString()} 回（残り **${reqPct.toFixed(1)}%**）`);
+        lines.push(`**リクエスト（1日あたり）**\n残り **${rl.remainingRequests.toLocaleString()}** / ${rl.limitRequests.toLocaleString()} 回（残り **${reqPct.toFixed(1)}%**）`);
+      }
+      if (tokDayPct !== null) {
+        lines.push(`**トークン（1日あたり）**\n残り **${rl.remainingTokensDay.toLocaleString()}** / ${rl.limitTokensDay.toLocaleString()}（残り **${tokDayPct.toFixed(1)}%**）`);
       }
       if (tokPct !== null) {
-        lines.push(`**トークン**\n残り **${rl.remainingTokens.toLocaleString()}** / ${rl.limitTokens.toLocaleString()}（残り **${tokPct.toFixed(1)}%**）`);
+        const resetNote = rl.resetTokens ? `・約${rl.resetTokens}で全回復` : '・毎分回復';
+        lines.push(`**トークン（1分あたり）**\n残り **${rl.remainingTokens.toLocaleString()}** / ${rl.limitTokens.toLocaleString()}（残り **${tokPct.toFixed(1)}%**${resetNote}）`);
       }
       lines.push('（Groq側の残量は、直近のAI応答時点のものなのだ）');
     } else {
       lines.push('Groq側の残量はまだ不明なのだ（Bot再起動後、AIが1回応答すると表示されるのだ）');
     }
 
-    lines.push(`**今日の利用（全サーバー合計）**\n応答 **${snapshot.dailyUsage.requests}** 回 / トークン合計 **${snapshot.dailyUsage.totalTokens.toLocaleString()}**`);
+    const usedTokens = snapshot.dailyUsage.totalTokens;
+    const tpdNote = snapshot.dailyTokenLimit
+      ? `（1日の上限 ${snapshot.dailyTokenLimit.toLocaleString()} に対して残り約 **${percent(snapshot.dailyTokenLimit - usedTokens, snapshot.dailyTokenLimit).toFixed(1)}%** の目安）`
+      : '';
+    lines.push(`**今日の利用（全サーバー合計）**\n応答 **${snapshot.dailyUsage.requests}** 回 / トークン合計 **${usedTokens.toLocaleString()}**${tpdNote}`);
 
     if (guildUsage) {
       const leftPct = percent(guildUsage.limit - guildUsage.used, guildUsage.limit);
