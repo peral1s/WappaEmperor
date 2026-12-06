@@ -19,7 +19,8 @@ const {
   undoReplyAction
 } = require('../db/database');
 
-const { handleAiChatApp } = require('./aiChatHandler');
+const { handleAiChatApp, getGuildDailyCount } = require('./aiChatHandler');
+const { getUsageSnapshot } = require('../ai/provider');
 const handleHarvest = require('./harvestHandler');
 const handleTarot = require('../data/tarot');
 const { createFortune } = require('../data/fortuneGenerator');
@@ -156,6 +157,50 @@ async function handleInteraction(interaction, client) {
       return handleAiChatApp(interaction, client);
     }
     return;
+  }
+
+  // /left: Groqの残量表示
+  if (commandName === 'left') {
+    const snapshot = getUsageSnapshot();
+    const guildUsage = interaction.guild ? getGuildDailyCount(interaction.guild.id) : null;
+
+    const percent = (remaining, limit) =>
+      remaining === null || remaining === undefined || !limit
+        ? null
+        : Math.max(0, Math.min(100, (remaining / limit) * 100));
+
+    const lines = [];
+    const rl = snapshot.lastRateLimit;
+
+    if (rl) {
+      const reqPct = percent(rl.remainingRequests, rl.limitRequests);
+      const tokPct = percent(rl.remainingTokens, rl.limitTokens);
+      if (reqPct !== null) {
+        lines.push(`**リクエスト**\n残り **${rl.remainingRequests.toLocaleString()}** / ${rl.limitRequests.toLocaleString()} 回（残り **${reqPct.toFixed(1)}%**）`);
+      }
+      if (tokPct !== null) {
+        lines.push(`**トークン**\n残り **${rl.remainingTokens.toLocaleString()}** / ${rl.limitTokens.toLocaleString()}（残り **${tokPct.toFixed(1)}%**）`);
+      }
+      lines.push('（Groq側の残量は、直近のAI応答時点のものなのだ）');
+    } else {
+      lines.push('Groq側の残量はまだ不明なのだ（Bot再起動後、AIが1回応答すると表示されるのだ）');
+    }
+
+    lines.push(`**今日の利用（全サーバー合計）**\n応答 **${snapshot.dailyUsage.requests}** 回 / トークン合計 **${snapshot.dailyUsage.totalTokens.toLocaleString()}**`);
+
+    if (guildUsage) {
+      const leftPct = percent(guildUsage.limit - guildUsage.used, guildUsage.limit);
+      lines.push(`**このサーバーのAI応答**\n今日 **${guildUsage.used}** / ${guildUsage.limit} 回（残り **${leftPct.toFixed(1)}%**）`);
+    }
+
+    const embed = new EmbedBuilder()
+      .setColor(0x8B5A2B)
+      .setTitle('Groqの残り具合')
+      .setThumbnail(client.user.displayAvatarURL())
+      .setDescription(lines.join('\n\n'))
+      .setFooter({ text: '…大事に使うのだ' });
+
+    return interaction.reply({ embeds: [embed] });
   }
 
   // /status clear: 手動ステータスを削除

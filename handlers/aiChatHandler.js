@@ -86,6 +86,12 @@ function getTodayCounts() {
   return dailyCounter.counts;
 }
 
+// このサーバーの今日のAI応答回数と上限（/left の表示用）
+function getGuildDailyCount(guildId) {
+  const counts = getTodayCounts();
+  return { used: counts.get(guildId) || 0, limit: aiConfig.dailyLimitPerGuild };
+}
+
 // クールダウン中かどうか
 function isOnCooldown(userId, now) {
   const last = lastReplyAtByUser.get(userId);
@@ -338,4 +344,4 @@ async function handleAiChatApp(interaction, client) {
   }
 }
 
-module.exports = { handleAiChat, handleAiChatApp, stripBotMention, splitMessage, splitStandaloneLinks };
+module.exports = { handleAiChat, handleAiChatApp, getGuildDailyCount, stripBotMention, splitMessage, splitStandaloneLinks };

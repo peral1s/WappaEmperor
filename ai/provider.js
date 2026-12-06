@@ -21,6 +21,51 @@ class RateLimitError extends Error {
   }
 }
 
+// 直近のGroq応答ヘッダーに含まれていたレート制限情報（/left の残量表示用）
+let lastRateLimit = null;
+// 日次の利用集計（Bot側で数えた応答回数とトークン合計）
+let dailyUsage = { date: null, requests: 0, totalTokens: 0 };
+
+function captureRateLimitHeaders(headers) {
+  if (!headers) return;
+  const parse = (value) => {
+    const n = Number.parseInt(value, 10);
+    return Number.isNaN(n) ? null : n;
+  };
+  const limitRequests = parse(headers['x-ratelimit-limit-requests']);
+  const remainingRequests = parse(headers['x-ratelimit-remaining-requests']);
+  const limitTokens = parse(headers['x-ratelimit-limit-tokens']);
+  const remainingTokens = parse(headers['x-ratelimit-remaining-tokens']);
+  if (limitRequests === null && limitTokens === null) return;
+  lastRateLimit = {
+    limitRequests,
+    remainingRequests,
+    limitTokens,
+    remainingTokens,
+    resetRequests: headers['x-ratelimit-reset-requests'] || null,
+    resetTokens: headers['x-ratelimit-reset-tokens'] || null,
+    at: new Date()
+  };
+}
+
+function recordUsage(usage) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dailyUsage.date !== today) {
+    dailyUsage = { date: today, requests: 0, totalTokens: 0 };
+  }
+  dailyUsage.requests += 1;
+  dailyUsage.totalTokens += usage?.total_tokens || 0;
+}
+
+// /left 用：直近のレート制限情報と今日の利用集計を返す
+function getUsageSnapshot() {
+  const today = new Date().toISOString().slice(0, 10);
+  const usage = dailyUsage.date === today
+    ? dailyUsage
+    : { date: today, requests: 0, totalTokens: 0 };
+  return { lastRateLimit, dailyUsage: { ...usage } };
+}
+
 // Groq API にリクエストを送り、応答テキスト（JSON文字列）を返す
 function postToGroq(requestBody) {
   return new Promise((resolve, reject) => {
@@ -42,6 +87,7 @@ function postToGroq(requestBody) {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
         response.on('end', () => {
+          captureRateLimitHeaders(response.headers);
           const body = Buffer.concat(chunks).toString('utf8');
 
           if (response.statusCode === 429) {
@@ -102,6 +148,7 @@ async function generateReply(history, userText, extraSystemContext = '') {
   const body = await postToGroq(requestBody);
 
   const data = JSON.parse(body);
+  recordUsage(data?.usage);
   const reply = data?.choices?.[0]?.message?.content;
 
   if (!reply || typeof reply !== 'string') {
@@ -111,4 +158,4 @@ async function generateReply(history, userText, extraSystemContext = '') {
   return reply.trim();
 }
 
-module.exports = { generateReply, RateLimitError };
+module.exports = { generateReply, RateLimitError, getUsageSnapshot };

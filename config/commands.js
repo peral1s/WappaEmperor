@@ -15,6 +15,7 @@ const commands = [
     ),
   new SlashCommandBuilder().setName('rank').setDescription('和紙を呼び出したランキングが見れるのだ'),
   new SlashCommandBuilder().setName('luck').setDescription('和紙が応じたランキングが見れるのだ'),
+  new SlashCommandBuilder().setName('left').setDescription('…Groqの残り具合（AIの残量）を見るのだ'),
   
   new SlashCommandBuilder().setName('tomato').setDescription('…的トマトの歴史なのだ'),
   new SlashCommandBuilder().setName('mgm').setDescription('…女神の歴史なのだ'),
