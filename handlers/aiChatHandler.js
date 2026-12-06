@@ -174,13 +174,15 @@ async function handleAiChat(message, client) {
 }
 
 // メッセージ用アプリ「和紙に話させる」：選んだ発言に対して和紙がAIで返信する
-// 対象メッセージへのリプライとして返答を投稿する。会話履歴・クールダウン・日次上限は通常のAIチャットと共有する
+// 応答は全員に見える形で、対象メッセージへのリプライ1件だけを送る（自分だけ表示の確認メッセージは出さない）
+// 会話履歴・クールダウン・日次上限は通常のAIチャットと共有する
 async function handleAiChatApp(interaction, client) {
   const replyError = async (text) => {
     if (interaction.deferred || interaction.replied) {
       return interaction.editReply(text).catch(() => {});
     }
-    return interaction.reply({ content: text, ephemeral: true }).catch(() => {});
+    await interaction.reply({ content: text }).catch(() => {});
+    setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
   };
 
   try {
@@ -222,7 +224,8 @@ async function handleAiChatApp(interaction, client) {
     counts.set(guildId, (counts.get(guildId) || 0) + 1);
     lastReplyAtByUser.set(userId, now);
 
-    await interaction.deferReply({ ephemeral: true });
+    // 全員に見える形で応答を確保する（自分だけ表示にはしない）
+    await interaction.deferReply();
 
     const userText = text.slice(0, aiConfig.maxInputChars);
 
@@ -245,10 +248,18 @@ async function handleAiChatApp(interaction, client) {
       console.error('AIチャット(アプリ): 履歴保存エラー:', error);
     }
 
-    // 対象メッセージへのリプライとして返答を投稿する
-    await sendReplyInChunks(target, replyText);
+    // 対象メッセージへのリプライとして、返答を1件のメッセージで送る
+    // 送れたら応答確保用のインタラクション返信は消して、残るのはリプライ1件だけにする
+    const singleText = replyText.slice(0, 2000);
+    try {
+      await target.reply(singleText);
+      await interaction.deleteReply().catch(() => {});
+    } catch (error) {
+      console.error('AIチャット(アプリ): リプライ送信に失敗、インタラクション返信で代替:', error);
+      await interaction.editReply(singleText).catch(() => {});
+    }
     console.log(`🤖 AIチャット応答(アプリ): ${interaction.user.username} / ${aiConfig.model}`);
-    return interaction.editReply('…その発言に答えておいたのだ。');
+    return;
   } catch (error) {
     if (error?.status === 429 || error?.name === 'RateLimitError') {
       console.error('AIチャット(アプリ): Groqのレート制限に達しました:', error.message);
