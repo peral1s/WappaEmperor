@@ -13,6 +13,7 @@ const {
   getMusicStatusSong,
   getLatestMusicStatusSong,
   setMusicStatusTargetChannel,
+  getMusicStatusTargetChannel,
   removeCustomReplyForUndo,
   createReplyUndoAction,
   undoReplyAction
@@ -163,23 +164,43 @@ async function handleInteraction(interaction, client) {
       return interaction.reply({ content: '…サーバー内で使うのだ。', ephemeral: true });
     }
 
-    const targetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
-    if (!targetChannelId) {
-      return interaction.reply({ content: '…削除する手動ステータスは設定されていないのだ。', ephemeral: true });
+    // 先に応答を確保してからDB・API処理をする
+    // （処理の途中で失敗したり3秒を超えたりすると「アプリケーションが反応しない」になるため）
+    await interaction.deferReply();
+
+    try {
+      const targetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
+      if (!targetChannelId) {
+        return interaction.editReply({ content: '…削除する手動ステータスは設定されていないのだ。' });
+      }
+
+      const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
+      const currentSong = latestMusic?.channelId === targetChannelId ? latestMusic.song : null;
+
+      await setMusicStatusName(interaction.guild.id, '');
+      await setMusicStatusTargetChannel(interaction.guild.id, null);
+
+      // チャンネル側の表示更新は、失敗しても応答自体は返す（対象チャンネルが消えている場合など）
+      let putFailed = false;
+      try {
+        await client.rest.put(`/channels/${targetChannelId}/voice-status`, {
+          body: { status: currentSong || null }
+        });
+      } catch (error) {
+        putFailed = true;
+        console.error('/status clear: voice-statusの更新に失敗:', error);
+      }
+
+      await interaction.editReply({
+        content: putFailed
+          ? '…記録は消したのだ。ただしチャンネル側の表示の更新に失敗したのだ（チャンネルが消えているか、権限がないのかもしれないのだ）。'
+          : '…左側のステータスを削除したのだ。'
+      });
+      setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
+    } catch (error) {
+      console.error('/status clear エラー:', error);
+      await interaction.editReply({ content: '…削除に失敗したのだ。' }).catch(() => {});
     }
-
-    const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
-    const currentSong = latestMusic?.channelId === targetChannelId ? latestMusic.song : null;
-
-    await setMusicStatusName(interaction.guild.id, '');
-    await setMusicStatusTargetChannel(interaction.guild.id, null);
-
-    await client.rest.put(`/channels/${targetChannelId}/voice-status`, {
-      body: { status: currentSong || null }
-    });
-
-    await interaction.reply({ content: '…左側のステータスを削除したのだ。' });
-    setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
     return;
   }
 
@@ -199,28 +220,50 @@ async function handleInteraction(interaction, client) {
       return interaction.reply({ content: '…空っぽの彩りは設定できないのだ。', ephemeral: true });
     }
 
-    const previousTargetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
-    if (previousTargetChannelId && previousTargetChannelId !== voiceChannelId) {
-      const previousMusic = await getLatestMusicStatusSong(interaction.guild.id);
-      const previousSong = previousMusic?.channelId === previousTargetChannelId ? previousMusic.song : null;
-      await client.rest.put(`/channels/${previousTargetChannelId}/voice-status`, {
-        body: { status: previousSong || null }
+    // 先に応答を確保してからDB・API処理をする（「反応しない」対策は /status clear と同じ）
+    await interaction.deferReply();
+
+    try {
+      const previousTargetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
+      if (previousTargetChannelId && previousTargetChannelId !== voiceChannelId) {
+        const previousMusic = await getLatestMusicStatusSong(interaction.guild.id);
+        const previousSong = previousMusic?.channelId === previousTargetChannelId ? previousMusic.song : null;
+        try {
+          await client.rest.put(`/channels/${previousTargetChannelId}/voice-status`, {
+            body: { status: previousSong || null }
+          });
+        } catch (error) {
+          console.error('/status name: 前チャンネルのvoice-status更新に失敗:', error);
+        }
+      }
+
+      await setMusicStatusName(interaction.guild.id, name);
+      await setMusicStatusTargetChannel(interaction.guild.id, voiceChannelId);
+
+      const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
+      const currentSong = latestMusic?.channelId === voiceChannelId ? latestMusic.song : null;
+      const status = [name, currentSong].filter(Boolean).join('┊︎').slice(0, 500);
+
+      let putFailed = false;
+      try {
+        await client.rest.put(`/channels/${voiceChannelId}/voice-status`, {
+          body: { status }
+        });
+      } catch (error) {
+        putFailed = true;
+        console.error('/status name: voice-statusの更新に失敗:', error);
+      }
+
+      await interaction.editReply({
+        content: putFailed
+          ? '…記録はしたのだ。ただしチャンネル側の表示の更新に失敗したのだ（権限がないのかもしれないのだ）。'
+          : '…左側の彩りを設定したのだ。'
       });
+      setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
+    } catch (error) {
+      console.error('/status name エラー:', error);
+      await interaction.editReply({ content: '…設定に失敗したのだ。' }).catch(() => {});
     }
-
-    await setMusicStatusName(interaction.guild.id, name);
-    await setMusicStatusTargetChannel(interaction.guild.id, voiceChannelId);
-
-    const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
-    const currentSong = latestMusic?.channelId === voiceChannelId ? latestMusic.song : null;
-    const status = [name, currentSong].filter(Boolean).join('┊︎').slice(0, 500);
-
-    await client.rest.put(`/channels/${voiceChannelId}/voice-status`, {
-      body: { status }
-    });
-
-    await interaction.reply({ content: '…左側の彩りを設定したのだ。' });
-    setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
     return;
   }
 
