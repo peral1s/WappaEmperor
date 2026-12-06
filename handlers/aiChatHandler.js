@@ -244,6 +244,9 @@ async function handleAiChat(message, client) {
 // メッセージ用アプリ「和紙に話させる」：選んだ発言に対して和紙がAIで返信する
 // 応答は全員に見える形で、対象メッセージへのリプライ1件だけを送る（自分だけ表示の確認メッセージは出さない）
 // 会話履歴・クールダウン・日次上限は通常のAIチャットと共有する
+// マイアプリ（ユーザーインストール）だけのサーバーやDMでも動くよう、
+// Botがそのサーバーのメンバーであることには依存しない作りにする
+// （メンバーでないサーバーでは通常のメッセージ投稿ができないため、送信はフォローアップで代替する）
 async function handleAiChatApp(interaction, client) {
   const replyError = async (text) => {
     if (interaction.deferred || interaction.replied) {
@@ -257,17 +260,18 @@ async function handleAiChatApp(interaction, client) {
     if (!aiConfig.enabled || !aiConfig.apiKey) {
       return replyError('…今はAIの頭が使えないのだ。');
     }
-    if (!interaction.guild || !client.user) {
-      return replyError('…サーバー内で使うのだ。');
+    if (!client.user) {
+      return replyError('…今はAIの頭が使えないのだ。');
     }
 
     const target = interaction.targetMessage;
     if (!target) return replyError('…対象の発言が見つからないのだ。');
 
     // interaction.channel はキャッシュ依存で null になることがあるため、IDはペイロード側から取る
+    // interaction.guild もメンバーでないサーバーでは null になりうるため、guildId（IDだけの値）を使う
     const channelId = interaction.channelId || target.channelId || target.channel?.id;
     if (!channelId) {
-      return replyError('…サーバー内で使うのだ。');
+      return replyError('…その発言には使えないのだ。');
     }
     if (await isChannelDisabled(channelId)) {
       return replyError('…このチャンネルでは和紙は出現しない設定なのだ。');
@@ -280,7 +284,8 @@ async function handleAiChatApp(interaction, client) {
     const text = stripBotMention(target.content || '', client.user.id).trim();
     if (!text) return replyError('…その発言には言葉が入っていないのだ。');
 
-    const guildId = interaction.guild.id;
+    // 履歴と上限の単位（スコープ）：サーバーID。DMなどサーバーが無い場所ではチャンネルIDで代用する
+    const scopeId = interaction.guildId || channelId;
     const userId = interaction.user.id;
     const now = Date.now();
 
@@ -289,13 +294,13 @@ async function handleAiChatApp(interaction, client) {
       return replyError('…少し間を空けてから使うのだ。');
     }
 
-    // ギルド単位の1日上限を超えていたら見送る
+    // スコープ単位の1日上限を超えていたら見送る
     const counts = getTodayCounts();
-    if ((counts.get(guildId) || 0) >= aiConfig.dailyLimitPerGuild) {
+    if ((counts.get(scopeId) || 0) >= aiConfig.dailyLimitPerGuild) {
       return replyError('…今日はもう喋りすぎたのだ。また明日なのだ。');
     }
 
-    counts.set(guildId, (counts.get(guildId) || 0) + 1);
+    counts.set(scopeId, (counts.get(scopeId) || 0) + 1);
     lastReplyAtByUser.set(userId, now);
 
     // 全員に見える形で応答を確保する（自分だけ表示にはしない）
@@ -305,7 +310,7 @@ async function handleAiChatApp(interaction, client) {
 
     await target.channel.sendTyping().catch(() => {});
 
-    const history = await getAiHistory(guildId, channelId, userId);
+    const history = await getAiHistory(scopeId, channelId, userId);
     const replyText = await generateReply(history, userText, await getWappaPhraseContext());
 
     if (!replyText) throw new Error('AIの返答が空でした');
@@ -317,19 +322,33 @@ async function handleAiChatApp(interaction, client) {
     ].slice(-(aiConfig.maxHistoryTurns * 2));
 
     try {
-      await saveAiHistory(guildId, channelId, userId, newHistory);
+      await saveAiHistory(scopeId, channelId, userId, newHistory);
     } catch (error) {
       console.error('AIチャット(アプリ): 履歴保存エラー:', error);
     }
 
-    // 対象メッセージへのリプライとして、返答を1件のメッセージで送る
-    // 送れたら応答確保用のインタラクション返信は消して、残るのはリプライ1件だけにする
+    // 返答を1件のメッセージで送る。送れたら応答確保用のインタラクション返信は消して、残るのはその1件だけにする
+    // 1. 通常のリプライ（Botがサーバーのメンバーの場合。対象への返信として表示される）
+    // 2. フォローアップ（Botがメンバーでないサーバーでも送れる。マイアプリ経由の場合はこちら）
+    // 3. インタラクション返信そのもの（最終手段）
     const singleText = replyText.slice(0, 2000);
+    let sent = false;
     try {
       await target.reply(singleText);
-      await interaction.deleteReply().catch(() => {});
+      sent = true;
     } catch (error) {
-      console.error('AIチャット(アプリ): リプライ送信に失敗、インタラクション返信で代替:', error);
+      console.error('AIチャット(アプリ): リプライ送信に失敗、フォローアップで再試行:', error);
+      try {
+        await interaction.followUp({ content: singleText });
+        sent = true;
+      } catch (followError) {
+        console.error('AIチャット(アプリ): フォローアップ送信にも失敗:', followError);
+      }
+    }
+
+    if (sent) {
+      await interaction.deleteReply().catch(() => {});
+    } else {
       await interaction.editReply(singleText).catch(() => {});
     }
     console.log(`🤖 AIチャット応答(アプリ): ${interaction.user.username} / ${aiConfig.model}`);
