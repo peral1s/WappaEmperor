@@ -189,15 +189,22 @@ async function handleAiChatApp(interaction, client) {
     if (!aiConfig.enabled || !aiConfig.apiKey) {
       return replyError('…今はAIの頭が使えないのだ。');
     }
-    if (!interaction.guild || !interaction.channel || !client.user) {
+    if (!interaction.guild || !client.user) {
       return replyError('…サーバー内で使うのだ。');
-    }
-    if (await isChannelDisabled(interaction.channel.id)) {
-      return replyError('…このチャンネルでは和紙は出現しない設定なのだ。');
     }
 
     const target = interaction.targetMessage;
     if (!target) return replyError('…対象の発言が見つからないのだ。');
+
+    // interaction.channel はキャッシュ依存で null になることがあるため、IDはペイロード側から取る
+    const channelId = interaction.channelId || target.channelId || target.channel?.id;
+    if (!channelId) {
+      return replyError('…サーバー内で使うのだ。');
+    }
+    if (await isChannelDisabled(channelId)) {
+      return replyError('…このチャンネルでは和紙は出現しない設定なのだ。');
+    }
+
     if (target.author?.id === client.user.id) {
       return replyError('…和紙自身の発言には使えないのだ。');
     }
@@ -206,7 +213,6 @@ async function handleAiChatApp(interaction, client) {
     if (!text) return replyError('…その発言には言葉が入っていないのだ。');
 
     const guildId = interaction.guild.id;
-    const channelId = interaction.channel.id;
     const userId = interaction.user.id;
     const now = Date.now();
 
