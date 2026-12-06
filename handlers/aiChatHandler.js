@@ -13,7 +13,8 @@ const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/t
 const {
   getAiHistory,
   saveAiHistory,
-  clearAiHistory
+  clearAiHistory,
+  isChannelDisabled
 } = require('../db/database');
 
 // エラー時のフォールバック文（和紙口調）
@@ -172,4 +173,90 @@ async function handleAiChat(message, client) {
   }
 }
 
-module.exports = { handleAiChat, stripBotMention, splitMessage, splitStandaloneLinks };
+// メッセージ用アプリ「和紙に話させる」：選んだ発言に対して和紙がAIで返信する
+// 対象メッセージへのリプライとして返答を投稿する。会話履歴・クールダウン・日次上限は通常のAIチャットと共有する
+async function handleAiChatApp(interaction, client) {
+  const replyError = async (text) => {
+    if (interaction.deferred || interaction.replied) {
+      return interaction.editReply(text).catch(() => {});
+    }
+    return interaction.reply({ content: text, ephemeral: true }).catch(() => {});
+  };
+
+  try {
+    if (!aiConfig.enabled || !aiConfig.apiKey) {
+      return replyError('…今はAIの頭が使えないのだ。');
+    }
+    if (!interaction.guild || !interaction.channel || !client.user) {
+      return replyError('…サーバー内で使うのだ。');
+    }
+    if (await isChannelDisabled(interaction.channel.id)) {
+      return replyError('…このチャンネルでは和紙は出現しない設定なのだ。');
+    }
+
+    const target = interaction.targetMessage;
+    if (!target) return replyError('…対象の発言が見つからないのだ。');
+    if (target.author?.id === client.user.id) {
+      return replyError('…和紙自身の発言には使えないのだ。');
+    }
+
+    const text = stripBotMention(target.content || '', client.user.id).trim();
+    if (!text) return replyError('…その発言には言葉が入っていないのだ。');
+
+    const guildId = interaction.guild.id;
+    const channelId = interaction.channel.id;
+    const userId = interaction.user.id;
+    const now = Date.now();
+
+    // クールダウン中は見送る（通常のAIチャットと共有）
+    if (isOnCooldown(userId, now)) {
+      return replyError('…少し間を空けてから使うのだ。');
+    }
+
+    // ギルド単位の1日上限を超えていたら見送る
+    const counts = getTodayCounts();
+    if ((counts.get(guildId) || 0) >= aiConfig.dailyLimitPerGuild) {
+      return replyError('…今日はもう喋りすぎたのだ。また明日なのだ。');
+    }
+
+    counts.set(guildId, (counts.get(guildId) || 0) + 1);
+    lastReplyAtByUser.set(userId, now);
+
+    await interaction.deferReply({ ephemeral: true });
+
+    const userText = text.slice(0, aiConfig.maxInputChars);
+
+    await target.channel.sendTyping().catch(() => {});
+
+    const history = await getAiHistory(guildId, channelId, userId);
+    const replyText = await generateReply(history, userText);
+
+    if (!replyText) throw new Error('AIの返答が空でした');
+
+    const newHistory = [
+      ...history,
+      { role: 'user', content: userText },
+      { role: 'assistant', content: replyText }
+    ].slice(-(aiConfig.maxHistoryTurns * 2));
+
+    try {
+      await saveAiHistory(guildId, channelId, userId, newHistory);
+    } catch (error) {
+      console.error('AIチャット(アプリ): 履歴保存エラー:', error);
+    }
+
+    // 対象メッセージへのリプライとして返答を投稿する
+    await sendReplyInChunks(target, replyText);
+    console.log(`🤖 AIチャット応答(アプリ): ${interaction.user.username} / ${aiConfig.model}`);
+    return interaction.editReply('…その発言に答えておいたのだ。');
+  } catch (error) {
+    if (error?.status === 429 || error?.name === 'RateLimitError') {
+      console.error('AIチャット(アプリ): Groqのレート制限に達しました:', error.message);
+    } else {
+      console.error('AIチャット(アプリ)エラー:', error);
+    }
+    return replyError(FALLBACK_TEXT);
+  }
+}
+
+module.exports = { handleAiChat, handleAiChatApp, stripBotMention, splitMessage, splitStandaloneLinks };

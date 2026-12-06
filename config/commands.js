@@ -1,7 +1,9 @@
-const { 
-  SlashCommandBuilder, 
-  ApplicationIntegrationType, 
-  InteractionContextType 
+const {
+  SlashCommandBuilder,
+  ContextMenuCommandBuilder,
+  ApplicationCommandType,
+  ApplicationIntegrationType,
+  InteractionContextType
 } = require('discord.js');
 
 const commands = [
@@ -71,20 +73,29 @@ const commands = [
   new SlashCommandBuilder().setName('gal_tomato').setDescription('…ギャルトマト列伝なのだ 1%で真最終話!?'),
   new SlashCommandBuilder().setName('fugen').setDescription('…和紙の永遠のライバルの記憶なのだ'),
 
-  // 🛑 コマンドを実行したチャンネルの出現無効化・再有効化
+  // 🎙️ ボイスチャンネルの左側ステータス（/status name で設定、/status clear で削除）
   new SlashCommandBuilder()
     .setName('status')
-    .setDescription('…ボイスチャンネルの左側ステータスを設定するのだ')
-    .addStringOption(option =>
-      option.setName('name')
-        .setDescription('ステータスに表示する言葉')
-        .setMaxLength(100)
-        .setRequired(true)
+    .setDescription('…ボイスチャンネルの左側ステータスを操作するのだ')
+    .addSubcommand(sub =>
+      sub.setName('name')
+        .setDescription('…ボイスチャンネルの左側ステータスを設定するのだ')
+        .addStringOption(option =>
+          option.setName('name')
+            .setDescription('ステータスに表示する言葉')
+            .setMaxLength(100)
+            .setRequired(true)
+        )
+    )
+    .addSubcommand(sub =>
+      sub.setName('clear')
+        .setDescription('…ボイスチャンネルの左側ステータスを削除するのだ')
     ),
 
-  new SlashCommandBuilder()
-    .setName('restatus')
-    .setDescription('…ボイスチャンネルの左側ステータスを削除するのだ'),
+  // 💬 メッセージ用アプリ（右クリック→アプリ→「和紙に話させる」で、その発言に和紙がAIで返信する）
+  new ContextMenuCommandBuilder()
+    .setName('和紙に話させる')
+    .setType(ApplicationCommandType.Message),
 
   new SlashCommandBuilder()
     .setName('leave')

@@ -4,6 +4,7 @@ const replyData = require('../data/replies');
 const {
   getAllStats,
   addDisabledChannel,
+  isChannelDisabled,
   removeDisabledChannel,
   addCustomReply,
   removeCustomReply,
@@ -17,6 +18,7 @@ const {
   undoReplyAction
 } = require('../db/database');
 
+const { handleAiChatApp } = require('./aiChatHandler');
 const handleHarvest = require('./harvestHandler');
 const handleTarot = require('../data/tarot');
 const { createFortune } = require('../data/fortuneGenerator');
@@ -147,6 +149,40 @@ async function handleInteraction(interaction, client) {
 
   const { commandName } = interaction;
 
+  // 💬 メッセージ用アプリ「和紙に話させる」：選んだ発言に和紙がAIで返信する
+  if (interaction.isMessageContextMenuCommand()) {
+    if (commandName === '和紙に話させる') {
+      return handleAiChatApp(interaction, client);
+    }
+    return;
+  }
+
+  // /status clear: 手動ステータスを削除
+  if (commandName === 'status' && interaction.options.getSubcommand() === 'clear') {
+    if (!interaction.guild) {
+      return interaction.reply({ content: '…サーバー内で使うのだ。', ephemeral: true });
+    }
+
+    const targetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
+    if (!targetChannelId) {
+      return interaction.reply({ content: '…削除する手動ステータスは設定されていないのだ。', ephemeral: true });
+    }
+
+    const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
+    const currentSong = latestMusic?.channelId === targetChannelId ? latestMusic.song : null;
+
+    await setMusicStatusName(interaction.guild.id, '');
+    await setMusicStatusTargetChannel(interaction.guild.id, null);
+
+    await client.rest.put(`/channels/${targetChannelId}/voice-status`, {
+      body: { status: currentSong || null }
+    });
+
+    await interaction.reply({ content: '…左側のステータスを削除したのだ。' });
+    setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
+    return;
+  }
+
   // /status name: で設定
   if (commandName === 'status') {
     if (!interaction.guild) {
@@ -184,32 +220,6 @@ async function handleInteraction(interaction, client) {
     });
 
     await interaction.reply({ content: '…左側の彩りを設定したのだ。' });
-    setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
-    return;
-  }
-
-  // /restatus を実行するだけで手動ステータスを削除
-  if (commandName === 'restatus') {
-    if (!interaction.guild) {
-      return interaction.reply({ content: '…サーバー内で使うのだ。', ephemeral: true });
-    }
-
-    const targetChannelId = await getMusicStatusTargetChannel(interaction.guild.id);
-    if (!targetChannelId) {
-      return interaction.reply({ content: '…削除する手動ステータスは設定されていないのだ。', ephemeral: true });
-    }
-
-    const latestMusic = await getLatestMusicStatusSong(interaction.guild.id);
-    const currentSong = latestMusic?.channelId === targetChannelId ? latestMusic.song : null;
-
-    await setMusicStatusName(interaction.guild.id, '');
-    await setMusicStatusTargetChannel(interaction.guild.id, null);
-
-    await client.rest.put(`/channels/${targetChannelId}/voice-status`, {
-      body: { status: currentSong || null }
-    });
-
-    await interaction.reply({ content: '…左側のステータスを削除したのだ。' });
     setTimeout(() => interaction.deleteReply().catch(() => {}), 5000);
     return;
   }
