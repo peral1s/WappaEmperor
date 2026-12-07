@@ -21,7 +21,7 @@ class RateLimitError extends Error {
   }
 }
 
-// 直近のGroq応答ヘッダーに含まれていたレート制限情報（/left の残量表示用）
+// 直近のGroq応答ヘッダーに含まれていたレート制限情報（/capa の残量表示用）
 let lastRateLimit = null;
 // 日次の利用集計（Bot側で数えた応答回数とトークン合計）
 let dailyUsage = { date: null, requests: 0, totalTokens: 0 };
@@ -64,7 +64,7 @@ function recordUsage(usage) {
   dailyUsage.totalTokens += usage?.total_tokens || 0;
 }
 
-// /left 用：直近のレート制限情報と今日の利用集計を返す
+// /capa 用：直近のレート制限情報と今日の利用集計を返す
 // dailyTokenLimit は1日あたりのトークン上限（TPD）の目安。Groq無料枠の公表値で、
 // ヘッダーからは取得できないためモデルごとに既知の値だけを返す
 function getUsageSnapshot() {

@@ -159,8 +159,8 @@ async function handleInteraction(interaction, client) {
     return;
   }
 
-  // /left: Groqの残量表示
-  if (commandName === 'left') {
+  // /capa: Groqの残量表示
+  if (commandName === 'capa') {
     const snapshot = getUsageSnapshot();
     const guildUsage = interaction.guild ? getGuildDailyCount(interaction.guild.id) : null;
 

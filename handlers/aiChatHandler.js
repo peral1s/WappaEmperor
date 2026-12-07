@@ -86,7 +86,7 @@ function getTodayCounts() {
   return dailyCounter.counts;
 }
 
-// このサーバーの今日のAI応答回数と上限（/left の表示用）
+// このサーバーの今日のAI応答回数と上限（/capa の表示用）
 function getGuildDailyCount(guildId) {
   const counts = getTodayCounts();
   return { used: counts.get(guildId) || 0, limit: aiConfig.dailyLimitPerGuild };
