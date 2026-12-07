@@ -327,30 +327,12 @@ async function handleAiChatApp(interaction, client) {
       console.error('AIチャット(アプリ): 履歴保存エラー:', error);
     }
 
-    // 返答を1件のメッセージで送る。送れたら応答確保用のインタラクション返信は消して、残るのはその1件だけにする
-    // 1. 通常のリプライ（Botがサーバーのメンバーの場合。対象への返信として表示される）
-    // 2. フォローアップ（Botがメンバーでないサーバーでも送れる。マイアプリ経由の場合はこちら）
-    // 3. インタラクション返信そのもの（最終手段）
+    // MESSAGEコンテキストメニューの初回応答は、Discord側で選択元メッセージへの
+    // 返信として関連付けられる。USER_INSTALLではBotがサーバーに参加していない
+    // 場合があるため、Botトークンで target.reply() せず、Interaction応答をそのまま使う。
+    // これにより「マイアプリ」から実行しても、元メッセージへの返信として全員に表示される。
     const singleText = replyText.slice(0, 2000);
-    let sent = false;
-    try {
-      await target.reply(singleText);
-      sent = true;
-    } catch (error) {
-      console.error('AIチャット(アプリ): リプライ送信に失敗、フォローアップで再試行:', error);
-      try {
-        await interaction.followUp({ content: singleText });
-        sent = true;
-      } catch (followError) {
-        console.error('AIチャット(アプリ): フォローアップ送信にも失敗:', followError);
-      }
-    }
-
-    if (sent) {
-      await interaction.deleteReply().catch(() => {});
-    } else {
-      await interaction.editReply(singleText).catch(() => {});
-    }
+    await interaction.editReply({ content: singleText });
     console.log(`🤖 AIチャット応答(アプリ): ${interaction.user.username} / ${aiConfig.model}`);
     return;
   } catch (error) {
