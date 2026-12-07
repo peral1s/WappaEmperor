@@ -308,7 +308,10 @@ async function handleAiChatApp(interaction, client) {
 
     const userText = text.slice(0, aiConfig.maxInputChars);
 
-    await target.channel.sendTyping().catch(() => {});
+    // USER_INSTALLでは target.channel が null の場合があるため、Typing表示は取得できる時だけ行う
+    if (target.channel && typeof target.channel.sendTyping === 'function') {
+      await target.channel.sendTyping().catch(() => {});
+    }
 
     const history = await getAiHistory(scopeId, channelId, userId);
     const replyText = await generateReply(history, userText, await getWappaPhraseContext());
