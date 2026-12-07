@@ -772,7 +772,8 @@ async function handleInteraction(interaction, client) {
 
     return interaction.reply({
       content: `…「${newWord}」を和紙の【${addCommand.name}】の記憶に刻んだのだ。次から喋るかもしれないのだ`,
-      components: [createReplyActionRow(token, interaction.user.id)]
+      components: [createReplyActionRow(token, interaction.user.id)],
+      ephemeral: true
     });
   }
 }
