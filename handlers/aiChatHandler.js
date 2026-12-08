@@ -323,21 +323,28 @@ async function sendToChannel(channel, text) {
   }
 }
 
-// 自分自身のBotユーザーID（間隔設定をBotごとに保存するため、起動時に覚える）
-let ownBotId = null;
+// ボットトーク間隔は両Botで共有する。DBの保存値を読み直して同期するタイマー
+let botTalkSyncTimer = null;
 
-// 起動時に、DBへ保存済みのボットトーク間隔があれば環境変数の既定より優先する
-async function initBotTalkSettings(client) {
+// DBへ保存済みのボットトーク間隔を読み、違っていたら自分の設定へ反映する
+async function syncBotTalkInterval() {
   try {
-    ownBotId = client?.user?.id || null;
-    if (!ownBotId) return;
-    const minutes = await getBotTalkIntervalMinutes(ownBotId);
-    if (minutes) {
+    const minutes = await getBotTalkIntervalMinutes();
+    if (minutes && minutes * 60 * 1000 !== aiConfig.botTalkIntervalMs) {
       aiConfig.botTalkIntervalMs = minutes * 60 * 1000;
-      console.log(`ボットトーク: 保存済みの間隔 ${minutes}分 を読み込んだ`);
+      console.log(`ボットトーク: 間隔を ${minutes}分 に同期した`);
     }
   } catch (error) {
-    console.error('ボットトーク: 間隔の読み込みに失敗:', error);
+    console.error('ボットトーク: 間隔の同期に失敗:', error);
+  }
+}
+
+// 起動時に保存済みの間隔を読み込み、以後は1分ごとに同期する
+// （片方のBotで /time を変えたら、もう片方にも自動で行き渡る）
+async function initBotTalkSettings() {
+  await syncBotTalkInterval();
+  if (!botTalkSyncTimer) {
+    botTalkSyncTimer = setInterval(syncBotTalkInterval, 60 * 1000);
   }
 }
 
@@ -346,11 +353,11 @@ function getBotTalkIntervalMinutesNow() {
   return Math.round(aiConfig.botTalkIntervalMs / 60000);
 }
 
-// ボットトーク間隔（分）を変更してDBへ保存する（/time 用）。反映は即時
-async function setBotTalkIntervalMinutes(minutes, botId) {
+// ボットトーク間隔（分）を変更してDBへ保存する（/time 用）
+// 自分へは即反映、もう片方のBotへは1分ごとの同期で行き渡る
+async function setBotTalkIntervalMinutes(minutes) {
   aiConfig.botTalkIntervalMs = minutes * 60 * 1000;
-  const id = botId || ownBotId;
-  if (id) await saveBotTalkIntervalMinutes(id, minutes);
+  await saveBotTalkIntervalMinutes(minutes);
 }
 
 // 会話の口火・回収役（BOT_TALK_STARTER=true のBotだけが動く）

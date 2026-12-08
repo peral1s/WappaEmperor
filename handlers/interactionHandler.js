@@ -171,9 +171,9 @@ async function handleInteraction(interaction, client) {
     }
 
     try {
-      await setBotTalkIntervalMinutes(minutes, client.user?.id);
+      await setBotTalkIntervalMinutes(minutes);
       return interaction.reply({
-        content: `…ボットトークの間隔を **${minutes}分** にしたのだ。次の送信から効くのだ。`,
+        content: `…ボットトークの間隔を **${minutes}分** にしたのだ。もう片方の和紙にも1分くらいで行き渡るのだ。`,
         ephemeral: true
       });
     } catch (error) {

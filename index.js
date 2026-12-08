@@ -104,7 +104,7 @@ client.once('ready', async () => {
   }
 
   // Bot同士の会話（保存済みの間隔を読み込んでから、口火役を開始する）
-  await initBotTalkSettings(client);
+  await initBotTalkSettings();
   startBotTalk(client);
 
   // Bot再起動時、すでにVCにいるメンバーのセッションも復元する

@@ -439,23 +439,23 @@ async function clearAiHistory(guildId, channelId, userId) {
 // ==========================================
 
 // 保存済みのボットトーク間隔（分）。なければ null
-// 両Botで同じDBを使うため、Botごとに別ドキュメントで持つ
-async function getBotTalkIntervalMinutes(botId) {
+// 両Botで共有する設定（片方で変えたら、もう片方にも行き渡る）
+async function getBotTalkIntervalMinutes() {
   if (!botSettingsCollection) return null;
 
-  const doc = await botSettingsCollection.findOne({ _id: `botTalk:${botId}` });
+  const doc = await botSettingsCollection.findOne({ _id: 'botTalk' });
   const minutes = Number(doc?.intervalMinutes);
   return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
 }
 
 // ボットトーク間隔（分）を保存する
-async function saveBotTalkIntervalMinutes(botId, minutes) {
+async function saveBotTalkIntervalMinutes(minutes) {
   if (!botSettingsCollection) {
     throw new Error('MongoDBに接続されていません');
   }
 
   await botSettingsCollection.updateOne(
-    { _id: `botTalk:${botId}` },
+    { _id: 'botTalk' },
     { $set: { intervalMinutes: minutes, updatedAt: new Date() } },
     { upsert: true }
   );
