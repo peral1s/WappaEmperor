@@ -292,7 +292,12 @@ async function handleBotTalkMessage(message, client) {
   if (!message.guild) return false;
   if (await isChannelDisabled(message.channel.id)) return false;
 
-  const wait = botTalkWaitMs(Date.now(), lastBotTalkSentAt, aiConfig.botTalkIntervalMs);
+  // 間隔は「自分の前回送信」ではなく「相方の発言の時刻」から数える。
+  // 自分基準だと、相手の待ち時間が終わった途端に即返信してしまい、
+  // 発言が短い間隔で固まってしまう（A送信→すぐ B返信→すぐ A返信…）。
+  // 相方の発言時刻を起点にすると、A→間隔→B→間隔→A の交互リズムになる。
+  const lastActivityAt = Math.max(lastBotTalkSentAt, message.createdTimestamp || 0);
+  const wait = botTalkWaitMs(Date.now(), lastActivityAt, aiConfig.botTalkIntervalMs);
   if (wait <= 0) {
     return executeBotTalkReply(message, client);
   }
