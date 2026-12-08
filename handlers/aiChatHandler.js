@@ -5,11 +5,13 @@
 //  1. 和紙のメッセージへのリプライ
 //  2. 和紙へのメンション + 本文あり（メンションのみは既存のランダム返信に任せる）
 //  3. AI専用チャンネル（AI_CHANNEL_IDS）での発言
+//  4. Bot同士の会話（BOT_TALK_CHANNEL_ID 内での相方Botの発言へ、間隔を空けて応答）
 // エラーが起きても Bot 本体は絶対に落とさない（必ず握りつぶしてフォールバックする）。
 
 const aiConfig = require('../config/ai');
 const { generateReply } = require('../ai/provider');
 const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/textUtils');
+const { isBotTalkTarget, botTalkWaitMs } = require('../ai/botTalk');
 const replyData = require('../data/replies');
 const {
   getAiHistory,
@@ -70,6 +72,10 @@ async function getWappaPhraseContext() {
   }
 }
 
+// Bot同士の会話: 自分が最後にボットトークを送信した時刻と、予約中の返信タイマー
+let lastBotTalkSentAt = 0;
+let botTalkTimer = null;
+
 // ユーザー単位クールダウン（userId -> 最終応答時刻）
 const lastReplyAtByUser = new Map();
 // フォールバック文を最後に送った時刻（userId -> 時刻）。連投防止用
@@ -123,11 +129,56 @@ async function sendReplyInChunks(message, text) {
   }
 }
 
+// AI生成と送信の共通処理（通常のAIチャットとボットトークで共用）
+// カウンタとクールダウンの記録は呼び出し側が済ませてから呼ぶこと
+async function runAiReply(message, guildId, channelId, userId, userText) {
+  try {
+    await message.channel.sendTyping();
+
+    const history = await getAiHistory(guildId, channelId, userId);
+    const replyText = await generateReply(history, userText, await getWappaPhraseContext());
+
+    if (!replyText) throw new Error('AIの返答が空でした');
+
+    // 履歴を更新（保持ターン数に丸めるのはDB側でも行う）
+    const newHistory = [
+      ...history,
+      { role: 'user', content: userText },
+      { role: 'assistant', content: replyText }
+    ].slice(-(aiConfig.maxHistoryTurns * 2));
+
+    try {
+      await saveAiHistory(guildId, channelId, userId, newHistory);
+    } catch (error) {
+      // 履歴保存に失敗しても返答自体は続ける
+      console.error('AIチャット: 履歴保存エラー:', error);
+    }
+
+    await sendReplyInChunks(message, replyText);
+    console.log(`🤖 AIチャット応答: ${message.author.username} / ${aiConfig.model}`);
+    return true;
+  } catch (error) {
+    if (error?.status === 429 || error?.name === 'RateLimitError') {
+      console.error('AIチャット: Groqのレート制限に達しました:', error.message);
+    } else {
+      console.error('AIチャットエラー:', error);
+    }
+    await sendFallbackOnce(message, Date.now());
+    return true;
+  }
+}
+
 // AIチャット本体。処理したら true、しなければ false を返す
 async function handleAiChat(message, client) {
   // 無効化中・APIキー未設定なら何もしない
   if (!aiConfig.enabled || !aiConfig.apiKey) return false;
-  if (message.author.bot) return false;
+  if (message.author.bot) {
+    // Bot同士の会話: 専用チャンネルでの相方Botの発言だけは例外として扱う
+    if (isBotTalkTarget(aiConfig, message)) {
+      return handleBotTalkMessage(message, client);
+    }
+    return false;
+  }
   if (!message.guild) return false;
   if (!client.user) return false;
 
@@ -205,40 +256,137 @@ async function handleAiChat(message, client) {
     : text;
   const userText = combinedText.slice(0, aiConfig.maxInputChars);
 
-  try {
-    await message.channel.sendTyping();
+  return runAiReply(message, guildId, channelId, userId, userText);
+}
 
-    const history = await getAiHistory(guildId, channelId, userId);
-    const replyText = await generateReply(history, userText, await getWappaPhraseContext());
+// ==========================================
+// Bot同士の会話（ボットトーク）
+// 専用チャンネルで相方Botとだけ会話する。自分が送る間隔は
+// BOT_TALK_INTERVAL_MS（既定10分）以上空け、暴走を防ぐ。
+// ==========================================
 
-    if (!replyText) throw new Error('AIの返答が空でした');
+// 相方Botへの返信を実行する（日次上限チェックと送信時刻の記録込み）
+async function executeBotTalkReply(targetMessage, client) {
+  const guildId = targetMessage.guild.id;
+  const channelId = targetMessage.channel.id;
+  const userId = targetMessage.author.id;
 
-    // 履歴を更新（保持ターン数に丸めるのはDB側でも行う）
-    const newHistory = [
-      ...history,
-      { role: 'user', content: userText },
-      { role: 'assistant', content: replyText }
-    ].slice(-(aiConfig.maxHistoryTurns * 2));
+  const text = (stripBotMention(targetMessage.content || '', client.user.id).trim()
+    || (targetMessage.content || '').trim());
+  if (!text) return false;
 
-    try {
-      await saveAiHistory(guildId, channelId, userId, newHistory);
-    } catch (error) {
-      // 履歴保存に失敗しても返答自体は続ける
-      console.error('AIチャット: 履歴保存エラー:', error);
-    }
+  // ギルド単位の1日上限を超えていたら見送る
+  const counts = getTodayCounts();
+  if ((counts.get(guildId) || 0) >= aiConfig.dailyLimitPerGuild) return false;
+  counts.set(guildId, (counts.get(guildId) || 0) + 1);
 
-    await sendReplyInChunks(message, replyText);
-    console.log(`🤖 AIチャット応答: ${message.author.username} / ${aiConfig.model}`);
-    return true;
-  } catch (error) {
-    if (error?.status === 429 || error?.name === 'RateLimitError') {
-      console.error('AIチャット: Groqのレート制限に達しました:', error.message);
-    } else {
-      console.error('AIチャットエラー:', error);
-    }
-    await sendFallbackOnce(message, Date.now());
-    return true;
+  lastBotTalkSentAt = Date.now();
+  const userText = text.slice(0, aiConfig.maxInputChars);
+  return runAiReply(targetMessage, guildId, channelId, userId, userText);
+}
+
+// 相方Botの発言を受け取り、間隔を空けて返信する
+async function handleBotTalkMessage(message, client) {
+  if (!message.guild) return false;
+  if (await isChannelDisabled(message.channel.id)) return false;
+
+  const wait = botTalkWaitMs(Date.now(), lastBotTalkSentAt, aiConfig.botTalkIntervalMs);
+  if (wait <= 0) {
+    return executeBotTalkReply(message, client);
   }
+
+  // 間隔が空くまで待ってから、相方の最新の発言へ返信する（予約は1つだけ）
+  if (botTalkTimer) clearTimeout(botTalkTimer);
+  botTalkTimer = setTimeout(async () => {
+    botTalkTimer = null;
+    try {
+      const fetched = await message.channel.messages.fetch({ limit: 5 }).catch(() => null);
+      const latestPartner = fetched
+        ? [...fetched.values()].find((m) => m.author.id === aiConfig.botTalkPartnerId)
+        : message;
+      if (latestPartner) await executeBotTalkReply(latestPartner, client);
+    } catch (error) {
+      console.error('ボットトーク: 遅延返信エラー:', error);
+    }
+  }, wait);
+  return true;
+}
+
+// チャンネルへ直接送る（口火用。URLだけの行は独立した発言として送る）
+async function sendToChannel(channel, text) {
+  for (const block of splitStandaloneLinks(text)) {
+    for (const chunk of splitMessage(block, 2000)) {
+      await channel.send(chunk);
+    }
+  }
+}
+
+// 会話の口火・回収役（BOT_TALK_STARTER=true のBotだけが動く）
+// 1分ごとに専用チャンネルを見に行き、会話が止まっていたら再開する
+function startBotTalk(client) {
+  if (!aiConfig.botTalkStarter) return;
+  if (!aiConfig.botTalkChannelId || !aiConfig.botTalkPartnerId) return;
+
+  const tick = async () => {
+    try {
+      if (!aiConfig.enabled || !aiConfig.apiKey || !client.user) return;
+      const channel = await client.channels.fetch(aiConfig.botTalkChannelId).catch(() => null);
+      if (!channel || typeof channel.send !== 'function') return;
+      if (await isChannelDisabled(channel.id)) return;
+
+      const guildId = channel.guild?.id || channel.id;
+      const now = Date.now();
+      const fetched = await channel.messages.fetch({ limit: 1 }).catch(() => null);
+      const last = fetched?.first();
+
+      // 相方の発言が未返信のまま間隔以上残っていたら返信する（再起動時の回収）
+      if (last && last.author.id === aiConfig.botTalkPartnerId) {
+        if (now - last.createdTimestamp >= aiConfig.botTalkIntervalMs
+          && botTalkWaitMs(now, lastBotTalkSentAt, aiConfig.botTalkIntervalMs) <= 0) {
+          await executeBotTalkReply(last, client);
+        }
+        return;
+      }
+
+      // 静かになってから間隔以上（自分の発言が最後なら2倍）経っていたら口火を切る
+      const isMine = !!last && last.author.id === client.user.id;
+      const quietFor = last ? now - last.createdTimestamp : Number.POSITIVE_INFINITY;
+      const threshold = aiConfig.botTalkIntervalMs * (isMine ? 2 : 1);
+      if (quietFor < threshold) return;
+      if (botTalkWaitMs(now, lastBotTalkSentAt, aiConfig.botTalkIntervalMs) > 0) return;
+
+      const counts = getTodayCounts();
+      if ((counts.get(guildId) || 0) >= aiConfig.dailyLimitPerGuild) return;
+      counts.set(guildId, (counts.get(guildId) || 0) + 1);
+      lastBotTalkSentAt = now;
+
+      const partnerId = aiConfig.botTalkPartnerId;
+      const history = await getAiHistory(guildId, channel.id, partnerId);
+      const prompt = '（しばらく会話が止まっています。相手の和紙に、近況や思いついたことなど、何か話しかけてください）';
+      const replyText = await generateReply(history, prompt, await getWappaPhraseContext());
+      if (!replyText) return;
+
+      const newHistory = [
+        ...history,
+        { role: 'user', content: prompt },
+        { role: 'assistant', content: replyText }
+      ].slice(-(aiConfig.maxHistoryTurns * 2));
+      try {
+        await saveAiHistory(guildId, channel.id, partnerId, newHistory);
+      } catch (error) {
+        console.error('ボットトーク: 履歴保存エラー:', error);
+      }
+
+      await sendToChannel(channel, replyText);
+      console.log(`🤖 ボットトーク口火: ${aiConfig.model}`);
+    } catch (error) {
+      console.error('ボットトーク: 口火エラー:', error);
+    }
+  };
+
+  setInterval(tick, 60 * 1000);
+  setTimeout(tick, 30 * 1000);
+  console.log('ボットトーク: 口火役を開始');
 }
 
 // メッセージ用アプリ「和紙に話させる」：選んだ発言に対して和紙がAIで返信する
@@ -348,4 +496,4 @@ async function handleAiChatApp(interaction, client) {
   }
 }
 
-module.exports = { handleAiChat, handleAiChatApp, getGuildDailyCount, stripBotMention, splitMessage, splitStandaloneLinks };
+module.exports = { handleAiChat, handleAiChatApp, getGuildDailyCount, startBotTalk, stripBotMention, splitMessage, splitStandaloneLinks };

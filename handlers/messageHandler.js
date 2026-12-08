@@ -9,9 +9,19 @@ const {
 const { joinVoiceChannel, getVoiceConnection } = require('@discordjs/voice');
 const { showLevel } = require('./levelHandler');
 const { handleAiChat } = require('./aiChatHandler');
+const aiConfig = require('../config/ai');
+const { isBotTalkTarget } = require('../ai/botTalk');
 
 async function handleMessage(message, client) {
-  if (message.author.bot) return;
+  if (message.author.bot) {
+    // Bot同士の会話: 専用チャンネルでの相方Botの発言だけはAIチャットへ回す
+    if (isBotTalkTarget(aiConfig, message)) {
+      await handleAiChat(message, client).catch((error) => {
+        console.error('ボットトーク処理エラー:', error);
+      });
+    }
+    return;
+  }
   if (!message.guild) return;
 
   // レベル集計に失敗しても、既存の返信・コマンド処理は止めない

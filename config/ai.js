@@ -43,7 +43,20 @@ const aiConfig = {
   maxHistoryTurns: readPositiveInt('AI_MAX_HISTORY_TURNS', 10),
 
   // 1回の入力として受け付ける最大文字数（超過分は切り捨て）
-  maxInputChars: readPositiveInt('AI_MAX_INPUT_CHARS', 2000)
+  maxInputChars: readPositiveInt('AI_MAX_INPUT_CHARS', 2000),
+
+  // Bot同士の会話（専用チャンネルで相方Botとおしゃべりする機能）
+  // 専用チャンネルのID（未設定ならボットトーク無効）
+  botTalkChannelId: process.env.BOT_TALK_CHANNEL_ID || '',
+
+  // 相方BotのユーザーID（このBotの発言にだけ反応する）
+  botTalkPartnerId: process.env.BOT_TALK_PARTNER_ID || '',
+
+  // 自分がボットトークを送る最小間隔（ミリ秒）
+  botTalkIntervalMs: readPositiveInt('BOT_TALK_INTERVAL_MS', 600000),
+
+  // 会話が止まった時に口火を切る役（片方のBotだけ true にする）
+  botTalkStarter: process.env.BOT_TALK_STARTER === 'true'
 };
 
 module.exports = aiConfig;
