@@ -10,6 +10,7 @@ let levelStatsCollection;
 let voiceSessionsCollection;
 let musicStatusNamesCollection;
 let aiConversationsCollection;
+let botSettingsCollection;
 
 // MongoDB接続
 async function connectDB() {
@@ -35,6 +36,7 @@ async function connectDB() {
   voiceSessionsCollection = db.collection('voiceSessions');
   musicStatusNamesCollection = db.collection('musicStatusNames');
   aiConversationsCollection = db.collection('aiConversations');
+  botSettingsCollection = db.collection('botSettings');
   await replyUndoActionsCollection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   // AI会話履歴は最終更新から24時間で自動削除（TTLインデックス）
   await aiConversationsCollection.createIndex({ updatedAt: 1 }, { expireAfterSeconds: 86400 });
@@ -432,6 +434,33 @@ async function clearAiHistory(guildId, channelId, userId) {
   });
 }
 
+// ==========================================
+// Bot設定（ボットトークの返信間隔など、/time で変更する値）
+// ==========================================
+
+// 保存済みのボットトーク間隔（分）。なければ null
+// 両Botで同じDBを使うため、Botごとに別ドキュメントで持つ
+async function getBotTalkIntervalMinutes(botId) {
+  if (!botSettingsCollection) return null;
+
+  const doc = await botSettingsCollection.findOne({ _id: `botTalk:${botId}` });
+  const minutes = Number(doc?.intervalMinutes);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+// ボットトーク間隔（分）を保存する
+async function saveBotTalkIntervalMinutes(botId, minutes) {
+  if (!botSettingsCollection) {
+    throw new Error('MongoDBに接続されていません');
+  }
+
+  await botSettingsCollection.updateOne(
+    { _id: `botTalk:${botId}` },
+    { $set: { intervalMinutes: minutes, updatedAt: new Date() } },
+    { upsert: true }
+  );
+}
+
 module.exports = {
   connectDB,
   getAllStats,
@@ -461,5 +490,7 @@ module.exports = {
   getMusicStatusTargetChannel,
   getAiHistory,
   saveAiHistory,
-  clearAiHistory
+  clearAiHistory,
+  getBotTalkIntervalMinutes,
+  saveBotTalkIntervalMinutes
 };

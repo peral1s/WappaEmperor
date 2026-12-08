@@ -9,7 +9,7 @@ const { Client, GatewayIntentBits, REST, Routes } = require('discord.js');
 const { connectDB, startVoiceSession, endVoiceSession, getMusicStatusName, getMusicStatusSong, getMusicStatusSongs, getLatestMusicStatusSong, removeMusicStatusSong, setMusicStatusSong, getMusicStatusTargetChannel } = require('./db/database');
 const commands = require('./config/commands');
 const handleMessage = require('./handlers/messageHandler');
-const { startBotTalk } = require('./handlers/aiChatHandler');
+const { startBotTalk, initBotTalkSettings } = require('./handlers/aiChatHandler');
 const handleInteraction = require('./handlers/interactionHandler');
 
 // Jockie Music BotのユーザーID（ユーザー名では判定しない）
@@ -103,7 +103,8 @@ client.once('ready', async () => {
     console.error('スラッシュコマンド登録失敗:', err);
   }
 
-  // Bot同士の会話（口火役は BOT_TALK_STARTER=true のときだけ動く）
+  // Bot同士の会話（保存済みの間隔を読み込んでから、口火役を開始する）
+  await initBotTalkSettings(client);
   startBotTalk(client);
 
   // Bot再起動時、すでにVCにいるメンバーのセッションも復元する

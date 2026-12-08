@@ -18,7 +18,9 @@ const {
   saveAiHistory,
   clearAiHistory,
   isChannelDisabled,
-  getCustomReplies
+  getCustomReplies,
+  getBotTalkIntervalMinutes,
+  saveBotTalkIntervalMinutes
 } = require('../db/database');
 
 // エラー時のフォールバック文（和紙口調）
@@ -321,6 +323,36 @@ async function sendToChannel(channel, text) {
   }
 }
 
+// 自分自身のBotユーザーID（間隔設定をBotごとに保存するため、起動時に覚える）
+let ownBotId = null;
+
+// 起動時に、DBへ保存済みのボットトーク間隔があれば環境変数の既定より優先する
+async function initBotTalkSettings(client) {
+  try {
+    ownBotId = client?.user?.id || null;
+    if (!ownBotId) return;
+    const minutes = await getBotTalkIntervalMinutes(ownBotId);
+    if (minutes) {
+      aiConfig.botTalkIntervalMs = minutes * 60 * 1000;
+      console.log(`ボットトーク: 保存済みの間隔 ${minutes}分 を読み込んだ`);
+    }
+  } catch (error) {
+    console.error('ボットトーク: 間隔の読み込みに失敗:', error);
+  }
+}
+
+// 今のボットトーク間隔（分）
+function getBotTalkIntervalMinutesNow() {
+  return Math.round(aiConfig.botTalkIntervalMs / 60000);
+}
+
+// ボットトーク間隔（分）を変更してDBへ保存する（/time 用）。反映は即時
+async function setBotTalkIntervalMinutes(minutes, botId) {
+  aiConfig.botTalkIntervalMs = minutes * 60 * 1000;
+  const id = botId || ownBotId;
+  if (id) await saveBotTalkIntervalMinutes(id, minutes);
+}
+
 // 会話の口火・回収役（BOT_TALK_STARTER=true のBotだけが動く）
 // 1分ごとに専用チャンネルを見に行き、会話が止まっていたら再開する
 function startBotTalk(client) {
@@ -496,4 +528,4 @@ async function handleAiChatApp(interaction, client) {
   }
 }
 
-module.exports = { handleAiChat, handleAiChatApp, getGuildDailyCount, startBotTalk, stripBotMention, splitMessage, splitStandaloneLinks };
+module.exports = { handleAiChat, handleAiChatApp, getGuildDailyCount, startBotTalk, initBotTalkSettings, getBotTalkIntervalMinutesNow, setBotTalkIntervalMinutes, stripBotMention, splitMessage, splitStandaloneLinks };

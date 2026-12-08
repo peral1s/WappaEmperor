@@ -19,7 +19,7 @@ const {
   undoReplyAction
 } = require('../db/database');
 
-const { handleAiChatApp, getGuildDailyCount } = require('./aiChatHandler');
+const { handleAiChatApp, getGuildDailyCount, getBotTalkIntervalMinutesNow, setBotTalkIntervalMinutes } = require('./aiChatHandler');
 const { getUsageSnapshot } = require('../ai/provider');
 const handleHarvest = require('./harvestHandler');
 const handleTarot = require('../data/tarot');
@@ -157,6 +157,32 @@ async function handleInteraction(interaction, client) {
       return handleAiChatApp(interaction, client);
     }
     return;
+  }
+
+  // /time: ボットトークの返信間隔（分）を見る・変える
+  if (commandName === 'time') {
+    const minutes = interaction.options.getInteger('minutes');
+
+    if (minutes === null) {
+      return interaction.reply({
+        content: `…今のボットトークの間隔は **${getBotTalkIntervalMinutesNow()}分** なのだ。変える時は /time minutes:＜分＞ と入れるのだ。`,
+        ephemeral: true
+      });
+    }
+
+    try {
+      await setBotTalkIntervalMinutes(minutes, client.user?.id);
+      return interaction.reply({
+        content: `…ボットトークの間隔を **${minutes}分** にしたのだ。次の送信から効くのだ。`,
+        ephemeral: true
+      });
+    } catch (error) {
+      console.error('/time: 間隔の保存に失敗:', error);
+      return interaction.reply({
+        content: '…間隔の保存に失敗したのだ。少し待ってから試すのだ。',
+        ephemeral: true
+      });
+    }
   }
 
   // /capa: Groqの残量表示

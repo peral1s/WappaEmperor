@@ -16,6 +16,16 @@ const commands = [
   new SlashCommandBuilder().setName('rank').setDescription('和紙を呼び出したランキングが見れるのだ'),
   new SlashCommandBuilder().setName('luck').setDescription('和紙が応じたランキングが見れるのだ'),
   new SlashCommandBuilder().setName('capa').setDescription('…Groqの残り具合（AIの残量）を見るのだ'),
+  new SlashCommandBuilder()
+    .setName('time')
+    .setDescription('…ボットトークの返信間隔（分）を見る・変えるのだ')
+    .addIntegerOption(option =>
+      option.setName('minutes')
+        .setDescription('間隔（分）。省略すると今の設定を見るのだ')
+        .setRequired(false)
+        .setMinValue(1)
+        .setMaxValue(180)
+    ),
   
   new SlashCommandBuilder().setName('tomato').setDescription('…的トマトの歴史なのだ'),
   new SlashCommandBuilder().setName('mgm').setDescription('…女神の歴史なのだ'),
