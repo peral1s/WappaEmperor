@@ -11,7 +11,7 @@
 const aiConfig = require('../config/ai');
 const { generateReply } = require('../ai/provider');
 const { stripBotMention, splitMessage, splitStandaloneLinks } = require('../ai/textUtils');
-const { isBotTalkTarget, botTalkWaitMs } = require('../ai/botTalk');
+const { isBotTalkTarget, botTalkWaitMs, nextSlotMs, isBotTalkActiveTime } = require('../ai/botTalk');
 const replyData = require('../data/replies');
 const {
   getAiHistory,
@@ -269,6 +269,7 @@ async function handleAiChat(message, client) {
 
 // 相方Botへの返信を実行する（日次上限チェックと送信時刻の記録込み）
 async function executeBotTalkReply(targetMessage, client) {
+  if (!isBotTalkActiveTime()) return false;
   const guildId = targetMessage.guild.id;
   const channelId = targetMessage.channel.id;
   const userId = targetMessage.author.id;
@@ -289,15 +290,15 @@ async function executeBotTalkReply(targetMessage, client) {
 
 // 相方Botの発言を受け取り、間隔を空けて返信する
 async function handleBotTalkMessage(message, client) {
+  if (!isBotTalkActiveTime()) return false;
   if (!message.guild) return false;
   if (await isChannelDisabled(message.channel.id)) return false;
 
-  // 間隔は「自分の前回送信」ではなく「相方の発言の時刻」から数える。
-  // 自分基準だと、相手の待ち時間が終わった途端に即返信してしまい、
-  // 発言が短い間隔で固まってしまう（A送信→すぐ B返信→すぐ A返信…）。
-  // 相方の発言時刻を起点にすると、A→間隔→B→間隔→A の交互リズムになる。
-  const lastActivityAt = Math.max(lastBotTalkSentAt, message.createdTimestamp || 0);
-  const wait = botTalkWaitMs(Date.now(), lastActivityAt, aiConfig.botTalkIntervalMs);
+  // 返信は時計のスロット境界で返す。間隔60分なら境界は毎時0分で、
+  // 相方が8時に送れば自分は9時、自分が9時に送れば相方は10時…と、
+  // 両Botが時計でそろった交互リズムになる。
+  const targetAt = nextSlotMs(message.createdTimestamp || Date.now(), aiConfig.botTalkIntervalMs);
+  const wait = targetAt - Date.now();
   if (wait <= 0) {
     return executeBotTalkReply(message, client);
   }
@@ -365,15 +366,16 @@ async function setBotTalkIntervalMinutes(minutes) {
   await saveBotTalkIntervalMinutes(minutes);
 }
 
-// 会話の口火・回収役（BOT_TALK_STARTER=true のBotだけが動く）
-// 1分ごとに専用チャンネルを見に行き、会話が止まっていたら再開する
+// 会話の口火・回収役
+// 1分ごとに専用チャンネルを見に行く。未返信の回収は両Botとも行い、
+// 会話再開の口火は口火役（BOT_TALK_STARTER=true のBot）だけが切る
 function startBotTalk(client) {
-  if (!aiConfig.botTalkStarter) return;
   if (!aiConfig.botTalkChannelId || !aiConfig.botTalkPartnerId) return;
 
   const tick = async () => {
     try {
       if (!aiConfig.enabled || !aiConfig.apiKey || !client.user) return;
+      if (!isBotTalkActiveTime()) return;
       const channel = await client.channels.fetch(aiConfig.botTalkChannelId).catch(() => null);
       if (!channel || typeof channel.send !== 'function') return;
       if (await isChannelDisabled(channel.id)) return;
@@ -383,14 +385,17 @@ function startBotTalk(client) {
       const fetched = await channel.messages.fetch({ limit: 1 }).catch(() => null);
       const last = fetched?.first();
 
-      // 相方の発言が未返信のまま間隔以上残っていたら返信する（再起動時の回収）
+      // 相方の発言が未返信のまま、自分のスロット（時計の境界）を過ぎていたら返信する
+      // （スリープや再起動で返信予約を取りこぼした時の回収。両Botとも行う）
       if (last && last.author.id === aiConfig.botTalkPartnerId) {
-        if (now - last.createdTimestamp >= aiConfig.botTalkIntervalMs
-          && botTalkWaitMs(now, lastBotTalkSentAt, aiConfig.botTalkIntervalMs) <= 0) {
+        if (now >= nextSlotMs(last.createdTimestamp, aiConfig.botTalkIntervalMs)) {
           await executeBotTalkReply(last, client);
         }
         return;
       }
+
+      // 口火は口火役だけ
+      if (!aiConfig.botTalkStarter) return;
 
       // 静かになってから間隔以上（自分の発言が最後なら2倍）経っていたら口火を切る
       const isMine = !!last && last.author.id === client.user.id;

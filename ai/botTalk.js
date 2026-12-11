@@ -20,4 +20,19 @@ function botTalkWaitMs(now, lastSentAt, intervalMs) {
   return elapsed >= intervalMs ? 0 : intervalMs - elapsed;
 }
 
-module.exports = { isBotTalkTarget, botTalkWaitMs };
+// 時刻 afterTs の直後に来るスロット境界（epoch から intervalMs ごとの区切り）
+// 間隔60分なら毎時0分が境界になる。両Botが同じ計算をするので、
+// 「相方が8時に送信 → 自分は9時 → 相方は10時」の交互リズムが時計でそろう
+function nextSlotMs(afterTs, intervalMs) {
+  if (!intervalMs || intervalMs <= 0) return afterTs;
+  return (Math.floor(afterTs / intervalMs) + 1) * intervalMs;
+}
+
+// ボットトークの稼働時間帯（日本時間 0時〜12時）かどうか
+// Groq無料枠の1日トークン上限を普通のチャット分に残すため、昼〜夜は止める
+function isBotTalkActiveTime(now = Date.now()) {
+  const jstHour = new Date(now + 9 * 60 * 60 * 1000).getUTCHours();
+  return jstHour >= 0 && jstHour < 12;
+}
+
+module.exports = { isBotTalkTarget, botTalkWaitMs, nextSlotMs, isBotTalkActiveTime };
