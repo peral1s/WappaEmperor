@@ -14,11 +14,20 @@ const TIMEOUT_MS = 15000;
 
 // レート制限（HTTP 429）かどうかを呼び出し側で判別できるようにするエラー
 class RateLimitError extends Error {
-  constructor(message) {
+  constructor(message, retryAfterMs = null) {
     super(message);
     this.name = 'RateLimitError';
     this.status = 429;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+// 429のとき待って再試行する回数と待ち時間（TPM=1分あたり上限の回復を待つ）
+const RATE_LIMIT_RETRIES = 2;
+const RATE_LIMIT_WAIT_MS = [15000, 30000];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 // 直近のGroq応答ヘッダーに含まれていたレート制限情報（/capa の残量表示用）
@@ -101,7 +110,13 @@ function postToGroq(requestBody) {
           const body = Buffer.concat(chunks).toString('utf8');
 
           if (response.statusCode === 429) {
-            reject(new RateLimitError('Groq API のレート制限（429）に達しました'));
+            const retryAfterSec = Number.parseFloat(response.headers['retry-after']);
+            const retryAfterMs = Number.isNaN(retryAfterSec)
+              ? null
+              : Math.ceil(retryAfterSec * 1000);
+            reject(
+              new RateLimitError('Groq API のレート制限（429）に達しました', retryAfterMs)
+            );
             return;
           }
 
@@ -155,7 +170,24 @@ async function generateReply(history, userText, extraSystemContext = '') {
     requestBody.reasoning_effort = 'low';
   }
 
-  const body = await postToGroq(requestBody);
+  // 429（TPM上限）は少し待てば回復することが多いので、予備文に落とす前に再試行する
+  let body;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      body = await postToGroq(requestBody);
+      break;
+    } catch (error) {
+      if (!(error instanceof RateLimitError) || attempt >= RATE_LIMIT_RETRIES) {
+        throw error;
+      }
+      const waitMs = Math.min(
+        Math.max(error.retryAfterMs || 0, RATE_LIMIT_WAIT_MS[attempt]),
+        60000
+      );
+      console.log(`AIチャット: Groq 429のため${Math.round(waitMs / 1000)}秒待って再試行します`);
+      await sleep(waitMs);
+    }
+  }
 
   const data = JSON.parse(body);
   recordUsage(data?.usage);
