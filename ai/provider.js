@@ -180,11 +180,20 @@ async function generateReply(history, userText, extraSystemContext = '') {
       if (!(error instanceof RateLimitError) || attempt >= RATE_LIMIT_RETRIES) {
         throw error;
       }
+      // retry-after が長い場合は日次上限（TPD）なので、待っても回復しない。再試行しない
+      if (error.retryAfterMs && error.retryAfterMs > 90000) {
+        console.log(
+          `AIチャット: Groq 429（retry-after ${Math.round(error.retryAfterMs / 1000)}秒）のため再試行しません`
+        );
+        throw error;
+      }
       const waitMs = Math.min(
         Math.max(error.retryAfterMs || 0, RATE_LIMIT_WAIT_MS[attempt]),
         60000
       );
-      console.log(`AIチャット: Groq 429のため${Math.round(waitMs / 1000)}秒待って再試行します`);
+      console.log(
+        `AIチャット: Groq 429（retry-after ${error.retryAfterMs ? Math.round(error.retryAfterMs / 1000) : '?'}秒）のため${Math.round(waitMs / 1000)}秒待って再試行します`
+      );
       await sleep(waitMs);
     }
   }
