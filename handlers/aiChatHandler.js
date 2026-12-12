@@ -133,12 +133,24 @@ async function sendReplyInChunks(message, text) {
 
 // AI生成と送信の共通処理（通常のAIチャットとボットトークで共用）
 // カウンタとクールダウンの記録は呼び出し側が済ませてから呼ぶこと
-async function runAiReply(message, guildId, channelId, userId, userText) {
+
+// ボットトークでの役割: 和紙1は「答える側」
+// 相方（闇の和紙）が質問を投げてくるので、考えて答える。RPG勧誘はしない
+const BOT_TALK_ROLE_CONTEXT = [
+  '',
+  '【ボットトークの役割】',
+  '今あなたは、もう一人の和紙（闇の和紙、相方Bot）と二人で話しています。あなたは「答える側」です。',
+  '- 相方の質問には、はぐらかさず自分の言葉で考えて答える。分からないことは分からないまま、和紙なりの見方を語る。',
+  '- 話題をRPGやゲームに寄せない。自分からRPGを勧めたりリンクを貼ったりしない。',
+  '- 答えたあと、たまに（3回に1回程度）軽く聞き返してもよいが、基本は相方の次の問いを待つ姿勢で。'
+].join('\n');
+
+async function runAiReply(message, guildId, channelId, userId, userText, extraContext = '') {
   try {
     await message.channel.sendTyping();
 
     const history = await getAiHistory(guildId, channelId, userId);
-    const replyText = await generateReply(history, userText, await getWappaPhraseContext());
+    const replyText = await generateReply(history, userText, (await getWappaPhraseContext()) + extraContext);
 
     if (!replyText) throw new Error('AIの返答が空でした');
 
@@ -285,7 +297,7 @@ async function executeBotTalkReply(targetMessage, client) {
 
   lastBotTalkSentAt = Date.now();
   const userText = text.slice(0, aiConfig.maxInputChars);
-  return runAiReply(targetMessage, guildId, channelId, userId, userText);
+  return runAiReply(targetMessage, guildId, channelId, userId, userText, BOT_TALK_ROLE_CONTEXT);
 }
 
 // 相方Botの発言を受け取り、間隔を空けて返信する
@@ -412,7 +424,7 @@ function startBotTalk(client) {
       const partnerId = aiConfig.botTalkPartnerId;
       const history = await getAiHistory(guildId, channel.id, partnerId);
       const prompt = '（しばらく会話が止まっています。相手の和紙に、近況や思いついたことなど、何か話しかけてください）';
-      const replyText = await generateReply(history, prompt, await getWappaPhraseContext());
+      const replyText = await generateReply(history, prompt, (await getWappaPhraseContext()) + BOT_TALK_ROLE_CONTEXT);
       if (!replyText) return;
 
       const newHistory = [
