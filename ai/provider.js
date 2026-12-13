@@ -209,4 +209,82 @@ async function generateReply(history, userText, extraSystemContext = '') {
   return reply.trim();
 }
 
-module.exports = { generateReply, RateLimitError, getUsageSnapshot };
+
+// ---- 予備プロバイダ（Gemini）----
+// Groqが上限（429）で使えない時だけ切り替える。GEMINI_API_KEY 未設定なら無効。
+const GEMINI_HOST = 'generativelanguage.googleapis.com';
+
+function postToGemini(systemContent, history, userText) {
+  return new Promise((resolve, reject) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) { reject(new Error('GEMINI_API_KEY 未設定')); return; }
+    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const contents = [
+      ...(Array.isArray(history) ? history : []).map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: String(m.content || '') }]
+      })),
+      { role: 'user', parts: [{ text: userText }] }
+    ];
+    const payload = JSON.stringify({
+      systemInstruction: { parts: [{ text: systemContent }] },
+      contents,
+      generationConfig: { temperature: 0.8, maxOutputTokens: 1024 }
+    });
+    const request = https.request(
+      {
+        hostname: GEMINI_HOST,
+        path: `/v1beta/models/${model}:generateContent`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          'x-goog-api-key': apiKey
+        },
+        timeout: TIMEOUT_MS
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (c) => chunks.push(c));
+        response.on('end', () => {
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (response.statusCode < 200 || response.statusCode >= 300) {
+            reject(new Error(`Gemini API エラー: HTTP ${response.statusCode}`));
+            return;
+          }
+          try {
+            const data = JSON.parse(body);
+            const text = data?.candidates?.[0]?.content?.parts
+              ?.map((p) => p.text || '').join('').trim();
+            if (!text) { reject(new Error('Gemini API の応答が空でした')); return; }
+            resolve(text);
+          } catch (e) { reject(e); }
+        });
+      }
+    );
+    request.on('timeout', () => request.destroy(new Error('Gemini API タイムアウト')));
+    request.on('error', reject);
+    request.write(payload);
+    request.end();
+  });
+}
+
+async function generateReplyWithFallback(history, userText, extraSystemContext = '') {
+  try {
+    return await generateReply(history, userText, extraSystemContext);
+  } catch (error) {
+    if (!(error instanceof RateLimitError)) throw error;
+    const systemContent = extraSystemContext
+      ? `${SYSTEM_PROMPT}\n${extraSystemContext}` : SYSTEM_PROMPT;
+    try {
+      const reply = await postToGemini(systemContent, history, userText);
+      console.log('AIチャット: Groq上限のためGeminiへ切り替えました');
+      return reply;
+    } catch (fallbackError) {
+      console.error('AIチャット: Gemini切り替えも失敗:', fallbackError.message);
+      throw error;
+    }
+  }
+}
+
+module.exports = { generateReply: generateReplyWithFallback, RateLimitError, getUsageSnapshot };
