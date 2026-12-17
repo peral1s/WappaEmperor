@@ -167,10 +167,8 @@ client.on('messageCreate', async (message) => {
       .filter(Boolean)
       .join(' ');
 
-    if (!playingText.toLowerCase().includes(' by ')) {
-      console.log('JockieのPlaying欄は曲情報形式ではないためスキップ:', playingText);
-      return;
-    }
+    // 「曲名 by アーティスト」形式でない曲（カバー・OST等）もPlaying欄にある以上は曲情報として扱う
+    if (!playingText) return;
 
     const jockieVoiceState = message.guild.voiceStates.cache.get(message.author.id);
     const jockieChannelId = jockieVoiceState?.channelId;
