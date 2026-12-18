@@ -5,7 +5,7 @@ if (!process.env.TOKEN) {
 }
 
 const express = require('express');
-const { Client, GatewayIntentBits, REST, Routes } = require('discord.js');
+const { Client, GatewayIntentBits, REST, Routes, AttachmentBuilder } = require('discord.js');
 const { connectDB, startVoiceSession, endVoiceSession, getMusicStatusName, getMusicStatusSong, getMusicStatusSongs, getLatestMusicStatusSong, removeMusicStatusSong, setMusicStatusSong, getMusicStatusTargetChannel, getImageForwardConfig } = require('./db/database');
 const commands = require('./config/commands');
 const handleMessage = require('./handlers/messageHandler');
@@ -155,19 +155,67 @@ client.on('messageCreate', async (message) => {
     const header =
       `🖼️ ${message.guild.name} / #${message.channel.name ?? message.channel.id}\n` +
       `送信者: ${message.author.tag}\n${message.url}`;
-    // 8MB以下はファイルとして、それ以外と埋め込み画像はURLで送る
-    const files = imageAttachments
-      .filter((a) => a.size <= 8 * 1024 * 1024)
-      .map((a) => a.url);
-    const urls = [
-      ...imageAttachments.filter((a) => a.size > 8 * 1024 * 1024).map((a) => a.url),
-      ...embedImages
-    ];
 
-    await user.send({
-      content: urls.length ? `${header}\n${urls.join('\n')}` : header,
-      files: files.slice(0, 10)
-    });
+    // 全てコピーとして送る（元が消えてもDMに残る）。
+    // Discordのアップロード上限を超える画像は縮小・JPEG圧縮して送る
+    const LIMIT = 24 * 1024 * 1024;
+    const sources = [
+      ...imageAttachments.map((a) => ({ url: a.url, name: a.name || 'image.png' })),
+      ...embedImages.map((url, i) => ({ url, name: `embed-${i + 1}.png` }))
+    ];
+    const files = [];
+    const failedUrls = [];
+    for (const source of sources) {
+      try {
+        const res = await fetch(source.url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        let buffer = Buffer.from(await res.arrayBuffer());
+        let name = source.name;
+        if (buffer.length > LIMIT) {
+          const { createCanvas, loadImage } = require('@napi-rs/canvas');
+          const img = await loadImage(buffer);
+          let scale = Math.min(1, Math.sqrt(LIMIT / buffer.length));
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const canvas = createCanvas(
+              Math.max(1, Math.round(img.width * scale)),
+              Math.max(1, Math.round(img.height * scale))
+            );
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            buffer = await canvas.encode('jpeg', 85);
+            if (buffer.length <= LIMIT) break;
+            scale *= 0.7;
+          }
+          name = name.replace(/\.[^.]+$/, '') + '.jpg';
+        }
+        files.push({ attachment: new AttachmentBuilder(buffer, { name }), size: buffer.length });
+      } catch (e) {
+        console.error('画像転送: 取得失敗', source.url, e.message);
+        failedUrls.push(source.url);
+      }
+    }
+
+    // 合計サイズと件数が上限を超えないよう分けて送る
+    let first = true;
+    let batch = [];
+    let batchSize = 0;
+    const flush = async () => {
+      if (batch.length === 0 && !first) return;
+      const content = first
+        ? (failedUrls.length ? `${header}\n取得できなかった画像: ${failedUrls.join('\n')}` : header)
+        : undefined;
+      await user.send({ content, files: batch.map((f) => f.attachment) });
+      first = false;
+      batch = [];
+      batchSize = 0;
+    };
+    for (const file of files) {
+      if (batch.length >= 10 || (batch.length > 0 && batchSize + file.size > LIMIT)) {
+        await flush();
+      }
+      batch.push(file);
+      batchSize += file.size;
+    }
+    await flush();
     console.log(`画像転送: ${message.guild.name} #${message.channel.name} -> ${user.tag} (${imageAttachments.length + embedImages.length}件)`);
   } catch (error) {
     console.error('画像転送エラー:', error.message);
