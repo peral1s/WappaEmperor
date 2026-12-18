@@ -16,7 +16,10 @@ const {
   getMusicStatusTargetChannel,
   removeCustomReplyForUndo,
   createReplyUndoAction,
-  undoReplyAction
+  undoReplyAction,
+  getImageForwardConfig,
+  saveImageForwardConfig,
+  deleteImageForwardConfig
 } = require('../db/database');
 
 const { handleAiChatApp, getGuildDailyCount, getBotTalkIntervalMinutesNow, setBotTalkIntervalMinutes } = require('./aiChatHandler');
@@ -182,6 +185,44 @@ async function handleInteraction(interaction, client) {
         content: '…間隔の保存に失敗したのだ。少し待ってから試すのだ。',
         ephemeral: true
       });
+    }
+  }
+
+  // /imageforward: サーバー全体の画像を自分のDMへ転送
+  if (commandName === 'imageforward') {
+    if (!interaction.guild) {
+      return interaction.reply({ content: '…サーバーの中で使うのだ。', ephemeral: true });
+    }
+    const sub = interaction.options.getSubcommand();
+    try {
+      const current = await getImageForwardConfig(interaction.guild.id);
+      const isManager = interaction.memberPermissions?.has('ManageGuild');
+      if (sub === 'status') {
+        return interaction.reply({
+          content: current
+            ? `…画像転送は有効なのだ。転送先は <@${current.userId}> なのだ。`
+            : '…画像転送は無効なのだ。/imageforward on で有効にできるのだ。',
+          ephemeral: true
+        });
+      }
+      if (current && current.userId !== interaction.user.id && !isManager) {
+        return interaction.reply({
+          content: '…既に別の人の転送先が設定されているのだ。変更は転送先本人かサーバー管理者だけなのだ。',
+          ephemeral: true
+        });
+      }
+      if (sub === 'on') {
+        await saveImageForwardConfig(interaction.guild.id, interaction.user.id);
+        return interaction.reply({
+          content: '…画像転送を有効にしたのだ。このサーバーで画像が送られたら、貴方のDMへ転送するのだ。DMを受け取れる設定か確認するのだ。',
+          ephemeral: true
+        });
+      }
+      await deleteImageForwardConfig(interaction.guild.id);
+      return interaction.reply({ content: '…画像転送を無効にしたのだ。', ephemeral: true });
+    } catch (error) {
+      console.error('/imageforward エラー:', error);
+      return interaction.reply({ content: '…設定に失敗したのだ。少し待ってから試すのだ。', ephemeral: true });
     }
   }
 

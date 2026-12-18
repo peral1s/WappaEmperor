@@ -461,8 +461,32 @@ async function saveBotTalkIntervalMinutes(minutes) {
   );
 }
 
+// 画像転送設定（サーバーごとに転送先ユーザー1人）
+async function getImageForwardConfig(guildId) {
+  if (!botSettingsCollection) return null;
+  const doc = await botSettingsCollection.findOne({ _id: `imageForward:${guildId}` });
+  return doc?.userId ? { userId: doc.userId } : null;
+}
+
+async function saveImageForwardConfig(guildId, userId) {
+  if (!botSettingsCollection) throw new Error('MongoDBに接続されていません');
+  await botSettingsCollection.updateOne(
+    { _id: `imageForward:${guildId}` },
+    { $set: { userId, updatedAt: new Date() } },
+    { upsert: true }
+  );
+}
+
+async function deleteImageForwardConfig(guildId) {
+  if (!botSettingsCollection) throw new Error('MongoDBに接続されていません');
+  await botSettingsCollection.deleteOne({ _id: `imageForward:${guildId}` });
+}
+
 module.exports = {
   connectDB,
+  getImageForwardConfig,
+  saveImageForwardConfig,
+  deleteImageForwardConfig,
   getAllStats,
   updateUserStats,
   recordLevelMessage,

@@ -108,6 +108,20 @@ const commands = [
     .setName('和紙に話させる')
     .setType(ApplicationCommandType.Message),
 
+  // 🖼️ サーバー全体の画像を自分のDMへ転送
+  new SlashCommandBuilder()
+    .setName('imageforward')
+    .setDescription('…このサーバーで送られた画像を自分のDMへ転送するのだ')
+    .addSubcommand(sub =>
+      sub.setName('on').setDescription('…画像転送を有効にするのだ（転送先は自分）')
+    )
+    .addSubcommand(sub =>
+      sub.setName('off').setDescription('…画像転送を無効にするのだ')
+    )
+    .addSubcommand(sub =>
+      sub.setName('status').setDescription('…画像転送の設定を見るのだ')
+    ),
+
   new SlashCommandBuilder()
     .setName('leave')
     .setDescription('…このチャンネルで和紙が出現（応答）しないように設定するのだ'),

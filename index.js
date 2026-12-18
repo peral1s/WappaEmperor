@@ -6,7 +6,7 @@ if (!process.env.TOKEN) {
 
 const express = require('express');
 const { Client, GatewayIntentBits, REST, Routes } = require('discord.js');
-const { connectDB, startVoiceSession, endVoiceSession, getMusicStatusName, getMusicStatusSong, getMusicStatusSongs, getLatestMusicStatusSong, removeMusicStatusSong, setMusicStatusSong, getMusicStatusTargetChannel } = require('./db/database');
+const { connectDB, startVoiceSession, endVoiceSession, getMusicStatusName, getMusicStatusSong, getMusicStatusSongs, getLatestMusicStatusSong, removeMusicStatusSong, setMusicStatusSong, getMusicStatusTargetChannel, getImageForwardConfig } = require('./db/database');
 const commands = require('./config/commands');
 const handleMessage = require('./handlers/messageHandler');
 const { startBotTalk, initBotTalkSettings } = require('./handlers/aiChatHandler');
@@ -131,6 +131,47 @@ client.on('messageCreate', (message) => {
   handleMessage(message, client).catch((error) => {
     console.error('メッセージ処理エラー:', error);
   });
+});
+
+// 画像転送: 設定したサーバー全体で画像が送られたら転送先ユーザーのDMへ送る
+client.on('messageCreate', async (message) => {
+  try {
+    if (!message.guild || message.author.id === client.user?.id) return;
+
+    const imageAttachments = [...message.attachments.values()].filter(
+      (a) => a.contentType?.startsWith('image/')
+    );
+    const embedImages = message.embeds
+      .flatMap((e) => [e.image?.url, e.thumbnail?.url])
+      .filter(Boolean);
+    if (imageAttachments.length === 0 && embedImages.length === 0) return;
+
+    const config = await getImageForwardConfig(message.guild.id);
+    if (!config) return;
+
+    const user = await client.users.fetch(config.userId).catch(() => null);
+    if (!user) return;
+
+    const header =
+      `🖼️ ${message.guild.name} / #${message.channel.name ?? message.channel.id}\n` +
+      `送信者: ${message.author.tag}\n${message.url}`;
+    // 8MB以下はファイルとして、それ以外と埋め込み画像はURLで送る
+    const files = imageAttachments
+      .filter((a) => a.size <= 8 * 1024 * 1024)
+      .map((a) => a.url);
+    const urls = [
+      ...imageAttachments.filter((a) => a.size > 8 * 1024 * 1024).map((a) => a.url),
+      ...embedImages
+    ];
+
+    await user.send({
+      content: urls.length ? `${header}\n${urls.join('\n')}` : header,
+      files: files.slice(0, 10)
+    });
+    console.log(`画像転送: ${message.guild.name} #${message.channel.name} -> ${user.tag} (${imageAttachments.length + embedImages.length}件)`);
+  } catch (error) {
+    console.error('画像転送エラー:', error.message);
+  }
 });
 
 // Jockie Music 3体の再生通知を記録し、全体で最新の1曲だけを表示
