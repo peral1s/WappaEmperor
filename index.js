@@ -136,7 +136,7 @@ client.on('messageCreate', (message) => {
 // 画像転送: 設定したサーバー全体で画像が送られたら転送先ユーザーのDMへ送る
 client.on('messageCreate', async (message) => {
   try {
-    if (!message.guild || message.author.id === client.user?.id) return;
+    if (!message.guild || message.author.bot) return;
 
     const imageAttachments = [...message.attachments.values()].filter(
       (a) => a.contentType?.startsWith('image/')
