@@ -108,6 +108,19 @@ const commands = [
     .setName('和紙に話させる')
     .setType(ApplicationCommandType.Message),
 
+  // 🎞️ メッセージ用アプリ「gif」（右クリック→アプリ→「gif」で、そのメッセージの画像をGIF化する）
+  new ContextMenuCommandBuilder()
+    .setName('gif')
+    .setType(ApplicationCommandType.Message),
+
+  // 🎞️ /gif：添付した画像をGIF化する
+  new SlashCommandBuilder()
+    .setName('gif')
+    .setDescription('…添付した画像をGIFにするのだ')
+    .addAttachmentOption(option =>
+      option.setName('image').setDescription('GIFにしたい画像').setRequired(true)
+    ),
+
   // 🖼️ サーバー全体の画像を自分のDMへ転送
   new SlashCommandBuilder()
     .setName('imageforward')

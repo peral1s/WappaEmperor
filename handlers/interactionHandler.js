@@ -30,6 +30,7 @@ const { createFortune } = require('../data/fortuneGenerator');
 const { handleHoroscope } = require('../data/horoscope');
 const { startPoker, handlePokerInteraction } = require('./pokerHandler');
 const { showLevel } = require('./levelHandler');
+const { handleGifApp, handleGifCommand } = require('./gifHandler');
 
 // 返信カテゴリーと元データの対応
 const replyCategories = {
@@ -159,7 +160,15 @@ async function handleInteraction(interaction, client) {
     if (commandName === '和紙に話させる') {
       return handleAiChatApp(interaction, client);
     }
+    if (commandName === 'gif') {
+      return handleGifApp(interaction);
+    }
     return;
+  }
+
+  // /gif：添付画像をGIF化
+  if (commandName === 'gif') {
+    return handleGifCommand(interaction);
   }
 
   // /time: ボットトークの返信間隔（分）を見る・変える
