@@ -27,6 +27,17 @@ const commands = [
         .setMaxValue(180)
     ),
   
+  new SlashCommandBuilder()
+    .setName('clear')
+    .setDescription('…自分の発言を指定した件数だけ消すのだ')
+    .addIntegerOption(option =>
+      option.setName('count')
+        .setDescription('消す自分の発言の件数')
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(100)
+    ),
+
   new SlashCommandBuilder().setName('tomato').setDescription('…的トマトの歴史なのだ'),
   new SlashCommandBuilder().setName('mgm').setDescription('…女神の歴史なのだ'),
   new SlashCommandBuilder().setName('kiwi').setDescription('…和紙がきぅいの歌を歌うのだ'),

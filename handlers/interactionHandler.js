@@ -166,6 +166,42 @@ async function handleInteraction(interaction, client) {
     return;
   }
 
+  // /clear：自分の発言を指定件数だけ消す
+  if (commandName === 'clear') {
+    const count = interaction.options.getInteger('count', true);
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      const channel = interaction.channel;
+      if (!channel || !channel.messages) {
+        return interaction.editReply('…この場所では発言を消せないのだ。');
+      }
+      const targets = [];
+      let before;
+      let scanned = 0;
+      while (targets.length < count && scanned < 1000) {
+        const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+        if (batch.size === 0) break;
+        scanned += batch.size;
+        for (const msg of batch.values()) {
+          if (msg.author.id === interaction.user.id && msg.deletable) {
+            targets.push(msg);
+            if (targets.length >= count) break;
+          }
+        }
+        before = batch.last().id;
+        if (batch.size < 100) break;
+      }
+      let deleted = 0;
+      for (const msg of targets) {
+        try { await msg.delete(); deleted++; } catch {}
+      }
+      return interaction.editReply(`…自分の発言を **${deleted}件** 消したのだ。`);
+    } catch (error) {
+      console.error('/clear エラー:', error);
+      return interaction.editReply('…消せなかったのだ。和紙に「メッセージの管理」権限があるか確認するのだ。');
+    }
+  }
+
   // /gif：添付画像をGIF化
   if (commandName === 'gif') {
     return handleGifCommand(interaction);
