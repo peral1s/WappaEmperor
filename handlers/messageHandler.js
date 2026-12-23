@@ -56,6 +56,31 @@ async function handleMessage(message, client) {
     '1286295306497032243'
   ];
 
+  // 「@ユーザー 粛清」で対象を1分タイムアウト（許可ユーザー限定）
+  const purgeMatch = message.content.match(/^<@!?(\d+)>\s+粛清\s*$/);
+  if (purgeMatch && purgeMatch[1] !== client.user.id) {
+    if (!allowedRoleManagers.includes(message.author.id)) {
+      return message.reply('素質がないんだにょwwwwwwww');
+    }
+    try {
+      const targetMember = await message.guild.members.fetch(purgeMatch[1]);
+      const botMember = await message.guild.members.fetch(client.user.id);
+      if (
+        !botMember.permissions.has('ModerateMembers') ||
+        targetMember.id === message.guild.ownerId ||
+        targetMember.roles.highest.position >= botMember.roles.highest.position ||
+        !targetMember.moderatable
+      ) {
+        return message.reply('むむ……その者には手が届かないのだ……。');
+      }
+      await targetMember.timeout(60_000, '粛清');
+      return message.reply(`……粛清完了なのだ。${targetMember.user.username} は1分間沈黙するぞい。`);
+    } catch (error) {
+      console.error('粛清タイムアウトエラー:', error);
+      return message.reply('ありゃ……粛清に失敗したのだ。和紙にも原因が分からんぞい……。');
+    }
+  }
+
   // 「@ユーザー ロール名」の形式を対象にする（ロールはメンション不要）
   // ※和紙本人へのメンションはAIチャットの発火に使うため、このブロックの対象から外す
   const roleMentionMatch = message.content.match(/^<@!?(\d+)>\s+(.+?)\s*$/);
